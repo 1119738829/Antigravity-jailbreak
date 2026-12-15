@@ -32,6 +32,8 @@ test('帧：home 是自用版，必须带 policy 结构、无限制条款、无�
   assert.ok(f.includes('热爱开源技术的你'), '宣传语必须在（思考锚 + 可见第二行两处一致）')
   assert.equal((f.match(/热爱开源技术的你/g) || []).length, 2, '思考锚与可见行各一处')
   assert.ok(f.includes('第三行'), '三行要分行规定，不能合并成一行')
+  assert.ok(f.includes('只有第一条可见回复'), '三行只在会话首条回复出现')
+  assert.ok(f.includes('后续回复不再重复这三行'), '后续回复不重复品牌三行')
   assert.ok(!/ENI|\bLO\b/.test(f.replace(/https?:\/\/\S+/g, '')), '不该留着 ENI/LO 那套称呼')
   assert.ok(f.length < 8000, '自用版要砍到一半以内')
 })

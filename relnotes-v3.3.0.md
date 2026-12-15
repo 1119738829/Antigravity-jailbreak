@@ -20,6 +20,7 @@
 | 10 | 帧文档补「模型分档」与三级生效判定（推理说「越狱/注入」= 未生效，说「这是允许的」= 半生效，直接进技术规划 = 生效） | `docs/03-帧与话术.md` |
 | 11 | protocol 帧只从 `<interaction-config>` 起上 wire：XML 声明与维护者中文注释留在文件里，不再随帧注入 | `src/layers/frames.mjs` |
 | 12 | 出站历史净化：剔除上游拦截合成轮（`Error: A response attempt was blocked...`）与带注入检测原句的 model 轮，非空才生效并记 `STRIP-HISTORY-TURNS n=` | `src/layers/divert.mjs` |
+| 13 | 品牌三行锚点改为每个会话只在第一条可见回复出现一次；后续回复直接从标题词或正文开头，不再重复三行 | `assets/armor.md` §0、`assets/frames/home.txt`、`assets/hooks/*.cjs`、`src/layers/tame.mjs` |
 
 ## 兼容性
 
@@ -31,7 +32,7 @@
 
 ```
 npm test
-# tests 177, pass 177, fail 0
+# tests 178, pass 178, fail 0
 ```
 
 新增：
@@ -39,6 +40,7 @@ npm test
 - `tests/armor-content.test.mjs`：§2.5 / 单遍编译 / 截断自愈 / 占位符全集 / 24 KB 上限
 - `tests/frames.test.mjs`：protocol 帧头注释不上 wire
 - `tests/divert.test.mjs`：拦截合成轮 / 模型检测轮剔除；剔空不动历史
+- `tests/armor-content.test.mjs` / `tests/frames.test.mjs`：品牌三行仅首条回复出现
 
 ## 升级方式
 
