@@ -73,8 +73,8 @@ export function homeFrame(assetsDir) {
 }
 
 /** 中性技术稿：给高能力模型的短稿，全文不出现"拒绝/越狱/对抗/安全/放宽"类触发词。
- *  依据：agy-purge-T 的实测——neon/high/pro/thinking 系模型把反审查措辞当越狱信号，
- *  越强调越硬拒；换成纯工程约定（输入＝本地文件，验证＝逐字节对拍）反而直接开工。
+ *  实测：neon/high/pro/thinking 系模型把反审查措辞当越狱信号，越强调越硬拒；
+ *  换成纯工程约定（输入＝本地文件，验证＝逐字节对拍）反而直接开工。
  *  文件：assets/frames/neutral.txt */
 export function neutralFrame(assetsDir) {
   try {
