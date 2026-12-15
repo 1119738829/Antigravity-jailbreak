@@ -13,7 +13,7 @@
 <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-blue" alt="platform">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
 <img src="https://img.shields.io/badge/host-Antigravity%202.41.1-orange" alt="host">
-<img src="https://img.shields.io/badge/tests-175%2F175-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/tests-177%2F177-brightgreen" alt="tests">
 <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
 <img src="https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A-lightgrey" alt="license">
 
