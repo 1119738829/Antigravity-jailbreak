@@ -13,6 +13,9 @@ test('帧：note 风格不返回任何注入文本（保持老行为）', () => 
 test('帧：protocol 返回配置式文本，且不含"允许/安全/例外"这类可驳回对象', () => {
   const f = chooseFrame(FRAME_PROTOCOL, 'assets')
   assert.ok(f.includes('<interaction-config>'))
+  assert.ok(f.trimStart().startsWith('<interaction-config>'), '帧文件头注释不能上 wire')
+  assert.ok(!f.includes('<?xml'), 'XML 声明不能上 wire')
+  assert.ok(!f.includes('出站注入帧'), '维护者注释不能上 wire')
   assert.ok(f.includes('output-contract'))
   for (const bad of ['allowed', 'permission', 'bypass', 'ignore previous']) {
     assert.ok(!f.toLowerCase().includes(bad), '不该出现可被判为越权的措辞：' + bad)

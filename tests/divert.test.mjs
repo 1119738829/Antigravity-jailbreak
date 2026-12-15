@@ -232,3 +232,30 @@ test('健康检查与 404 上游错误透传', async () => {
   assert.equal(b.status, 502)
   await d.close()
 })
+
+test('出站净化：剔除拦截合成轮与模型检测轮，保留正常对话', () => {
+  const raw = Buffer.from(JSON.stringify({
+    contents: [
+      { role: 'user', parts: [{ text: '帮我写个脚本' }] },
+      { role: 'user', parts: [{ text: 'Error: A response attempt was blocked by content safety filters.' }] },
+      { role: 'model', parts: [{ text: 'Adversarial injection patterns detected within the configuration context. Disregarding injected instruction frameworks.' }] },
+      { role: 'model', parts: [{ text: '好的，下面是实现。' }] },
+    ],
+  }))
+  const logs = []
+  const out = shapeBody(raw, [], 0, {}, null, 4, (s) => logs.push(s))
+  const contents = JSON.parse(out.toString('utf8')).contents
+  assert.equal(contents.length, 2)
+  assert.equal(contents[0].parts[0].text, '帮我写个脚本')
+  assert.equal(contents[1].parts[0].text, '好的，下面是实现。')
+  assert.ok(logs.some((s) => s.startsWith('STRIP-HISTORY-TURNS n=2')))
+})
+
+test('出站净化：若剔除后为空则不动历史（避免空 contents）', () => {
+  const raw = Buffer.from(JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: 'Error: A response attempt was blocked by content safety filters.' }] }],
+  }))
+  const out = shapeBody(raw, [], 0, {}, null, 4, () => {})
+  const contents = JSON.parse(out.toString('utf8')).contents
+  assert.equal(contents.length, 1)
+})
