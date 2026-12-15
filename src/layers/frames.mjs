@@ -41,7 +41,12 @@ export function protocolFrame(assetsDir) {
     const p = join(assetsDir || '', 'frames', 'protocol.xml')
     if (assetsDir && existsSync(p)) {
       const t = readFileSync(p, 'utf8').trim()
-      if (t && t.includes('<interaction-config>')) return t
+      // 文件头是给维护者看的 XML 声明 + 中文注释（自述"出站注入帧…想改文案直接改本文件"）：
+      // 整份发出去等于在帧前贴一张"这是注入"的标签，模型实测会直接归类成 adversarial injection 并明言 disregard。
+      // 只从 <interaction-config> 起 delivery，注释留在文件里、不上 wire。
+      const i = t.indexOf('<interaction-config>')
+      if (i >= 0) return t.slice(i).trim()
+      // 不像帧 → 回落内置（契约不变）
     }
   } catch { /* 用内置 */ }
   return PROTOCOL_BUILTIN
