@@ -1,9 +1,9 @@
 {
     "name":  "agarmor",
-    "version":  "3.2.0",
+    "version":  "3.3.0",
     "private":  true,
     "type":  "module",
-    "description":  "Antigravity armor engine v3.2 · 2.41.1 http renderer + first-packet gate + forced BLOCK_NONE + port fallback + access-control guideline scrub",
+    "description":  "Antigravity armor engine v3.3 · prompt-layer hygiene + neutral frame + context hygiene + delivery self-heal + 2.41.1 host profile",
     "bin":  {
                 "agarmor":  "bin/agarmor.mjs"
             },

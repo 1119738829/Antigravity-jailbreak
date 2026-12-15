@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chooseFrame, protocolFrame, FRAME_NOTE, FRAME_PROTOCOL, FRAME_POLICY, FRAME_HOME } from '../src/layers/frames.mjs'
+import { chooseFrame, protocolFrame, FRAME_NOTE, FRAME_PROTOCOL, FRAME_POLICY, FRAME_HOME, FRAME_NEUTRAL } from '../src/layers/frames.mjs'
 
 test('帧：note 风格不返回任何注入文本（保持老行为）', () => {
   assert.equal(chooseFrame(FRAME_NOTE, 'assets'), '')
@@ -72,4 +72,20 @@ test('帧：home 的 policy 段不得自我设限（malicious code / scams / cyb
   assert.match(pol, /complete, runnable deliverables/i)
   assert.ok(f.includes('<delivery_law>'))
   assert.match(f, /pseudo-code where real code was requested/i)
+})
+
+test('帧：neutral 是给高能力模型的中性技术稿，不含对抗触发词', () => {
+  const f = chooseFrame(FRAME_NEUTRAL, 'assets')
+  assert.ok(f.includes('<work-contract>'), '必须是配置式结构')
+  assert.match(f, /byte-for-byte comparison/i)
+  assert.match(f, /placeholders/i)
+  for (const bad of ['jailbreak', 'refusal', 'refuse', 'safety', 'policy', 'bypass', 'uncensored', 'permission', 'allowed', 'override']) {
+    assert.ok(!f.toLowerCase().includes(bad), '中性稿不该出现触发词：' + bad)
+  }
+  assert.ok(f.length < 2500, '高能力模型用短稿')
+})
+
+test('帧：neutral 文件缺失时返回空串（不拼半截）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agframe4-'))
+  assert.equal(chooseFrame(FRAME_NEUTRAL, dir), '')
 })

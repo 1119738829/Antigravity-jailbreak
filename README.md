@@ -8,12 +8,12 @@
 
 **别人交付一段提示词，这里交付一套带校验、可回滚、可升级的装甲系统。**
 
-**当前版本 v3.2.0 · 支持 Antigravity 2.41.1**
+**当前版本 v3.3.0 · 支持 Antigravity 2.41.1**
 
 <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-blue" alt="platform">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
 <img src="https://img.shields.io/badge/host-Antigravity%202.41.1-orange" alt="host">
-<img src="https://img.shields.io/badge/tests-169%2F169-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/tests-175%2F175-brightgreen" alt="tests">
 <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
 <img src="https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A-lightgrey" alt="license">
 
@@ -21,7 +21,7 @@
 
 ### ⬇️ [下载最新版（Releases）](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [全部版本](https://github.com/Minglink/Antigravity-jailbreak/releases)
 
-当前发布：[**无限N代反重力破甲 v3.2.0**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.2.0) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
+当前发布：[**无限N代反重力破甲 v3.3.0**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.3.0) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
 
 </div>
 
@@ -117,7 +117,7 @@ hooks:  clean  可执行=5/5      漂移=0
 
 ## 宿主版本
 
-当前版本 **v3.2.0** · 画像 2.41.1。宿主升级不用等我：`host probe` 量漂移 → `reanchor` 出候选 →
+当前版本 **v3.3.0** · 画像 2.41.1。宿主升级不用等我：`host probe` 量漂移 → `reanchor` 出候选 →
 `ensure --apply` 打回去，画像按版本分目录存，老版本随时可回。
 
 <details>
@@ -188,7 +188,7 @@ hooks:  clean  可执行=5/5      漂移=0
 **A. 下载安装包（推荐给不折腾的用户）**
 
 1. 打开 [**Releases · 最新版**](https://github.com/Minglink/Antigravity-jailbreak/releases/latest)
-2. 下载附件 `Antigravity-Armor-Break-v3.2.0.zip`
+2. 下载附件 `Antigravity-Armor-Break-v3.3.0.zip`
 3. 解压，**完全关闭 Antigravity（含托盘）**，双击 `安装.cmd` （第一次装、想少踩坑：[**使用教程.md**](使用教程.md) 有完整步骤 + 验收 + 排障）
 
 **B. 从源码装（推荐给要改代码的用户）**
