@@ -1,6 +1,6 @@
 // 验证点击角标会打开 O站（拦截 window.open 记录调用参数）
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const p = l.find((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const p = l.find((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 const ws = new WebSocket(p.webSocketDebuggerUrl)
 await new Promise((r) => { ws.onopen = r })
 const send = (id, expression) => new Promise((res) => {

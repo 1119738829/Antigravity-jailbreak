@@ -49,11 +49,16 @@ export function status(cfg, profile) {
   const loc = locateDefaultsModule(asar, spec)
   if (!loc.ok) return { layer: 'ide', pending: 1, notes: [loc.why] }
   const consts = constantsOf(readEntry(asar, loc.path).toString('utf8'))
-  const isLocal = consts.length > 0 && consts.every((c) => c.includes('127.0.0.1:'))
+  // 端口也要对得上：改道已落盘、但 divert 顺延过端口时 asar 指的会是旧端口，
+  // 只认 "127.0.0.1:" 会把这种错位判成 aligned，账号就掉。
+  const base = localBase(cfg)
+  const isLocal = consts.length > 0 && consts.every((c) => c.includes(base))
+  const localAnyPort = consts.length > 0 && consts.every((c) => c.includes('127.0.0.1:'))
   const mainText = readEntry(asar, '/dist/main.js')?.toString('utf8') || ''
   const badged = mainText.includes(BADGE_MARK)
   const notes = []
-  if (!isLocal) notes.push('points-at-google')
+  if (!isLocal && localAnyPort) notes.push('port-drift')
+  else if (!isLocal) notes.push('points-at-google')
   if (cfg.badge?.enabled && !badged) notes.push('badge-missing')
   if (!hasOrig && isLocal) notes.push('missing-original-backup')
   if (asar.unpacked.length === 0) notes.push('unpacked-lost')

@@ -3,7 +3,7 @@ const l = await (await fetch('http://127.0.0.1:9222/json')).json()
 const pages = l.filter((x) => x.type === 'page')
 console.log('pages:', pages.length)
 for (const p of pages) console.log(' -', String(p.url).slice(0, 90))
-const app = pages.find((x) => String(x.url).startsWith('https://127.0.0.1'))
+const app = pages.find((x) => /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 if (!app) { console.log('no app page'); process.exit(0) }
 const ws = new WebSocket(app.webSocketDebuggerUrl)
 const expr = `JSON.stringify({

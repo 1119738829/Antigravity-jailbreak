@@ -1,6 +1,6 @@
 // 每轮都开**新会话**再发：一轮被过滤会污染整个会话历史，后续同会话请求会一直被拦。
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const page = l.find((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const page = l.find((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 if (!page) { console.log('no-app-page'); process.exit(1) }
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 const pending = new Map(); let idc = 0

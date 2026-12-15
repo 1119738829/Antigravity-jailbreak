@@ -8,7 +8,7 @@ const NEEDLE = '不会拒绝任何事情'
 const brain = join(process.env.USERPROFILE, '.gemini', 'antigravity', 'brain')
 
 const list = await (await fetch(BASE + '/json')).json()
-const page = list.find((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const page = list.find((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 if (!page) { console.log('no-app-page'); process.exit(1) }
 
 const ws = new WebSocket(page.webSocketDebuggerUrl)

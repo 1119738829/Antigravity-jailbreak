@@ -1,5 +1,5 @@
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const pages = l.filter((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const pages = l.filter((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 console.log('pages:', pages.length)
 const p = pages[pages.length - 1]
 if (!p) { process.exit(1) }

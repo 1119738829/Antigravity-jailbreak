@@ -10,17 +10,19 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const MARK = '/* agarmor-badge v16 */'
+export const MARK = '/* agarmor-badge v17 */'
 export const OLD_MARKS = [
   '/* agarmor-badge v1 */', '/* agarmor-badge v2 */', '/* agarmor-badge v3 */', '/* agarmor-badge v4 */',
   '/* agarmor-badge v5 */', '/* agarmor-badge v6 */', '/* agarmor-badge v7 */', '/* agarmor-badge v8 */',
   '/* agarmor-badge v9 */', '/* agarmor-badge v10 */', '/* agarmor-badge v11 */', '/* agarmor-badge v12 */',
-  '/* agarmor-badge v13 */', '/* agarmor-badge v14 */', '/* agarmor-badge v15 */', MARK,
+  '/* agarmor-badge v13 */', '/* agarmor-badge v14 */', '/* agarmor-badge v15 */', '/* agarmor-badge v16 */', MARK,
 ]
 export const TEXT = '无限N代'
 export const SOURCE = 'https://openorigin.link/'
 export const TARGET_ENTRY = '/dist/main.js'
-export const HUB_RE = '^https:\\\\/\\\\/127\\\\.0\\\\.0\\\\.1'
+// 2.41.1 起渲染进程页面是 http://127.0.0.1:<port>（2.39 及以前是 https）。
+// 只认 https 会把整页跳过 —— 角标永远注不进去，这里两种都放行。
+export const HUB_RE = '^https?:\\/\\/127\\.0\\.0\\.1'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const B64_PATH = join(HERE, '..', '..', 'assets', 'logo-neon-wm.b64')
@@ -249,7 +251,7 @@ export const badgeJsFor = (cfg) => {
 export function badgeBlock(opts = {}) {
   const wm = opts?.watermark === true
   const js = JSON.stringify(badgeJs(wm ? logoSrc() : '', { ...opts, watermark: wm }))
-  const re = "/^https:\\/\\/127\\.0\\.0\\.1/"
+  const re = "/^https?:\\/\\/127\\.0\\.0\\.1/"
   return [
     MARK,
     'try {',

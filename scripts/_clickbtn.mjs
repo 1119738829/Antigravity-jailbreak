@@ -1,6 +1,6 @@
 const wantText = process.argv[2] || ''
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const page = l.filter((x) => x.type === 'page' && String(x.url).includes('onboarding')).pop() || l.filter((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1')).pop()
+const page = l.filter((x) => x.type === 'page' && String(x.url).includes('onboarding')).pop() || l.filter((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url))).pop()
 if (!page) { console.log('no page'); process.exit(1) }
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 const pending = new Map(); let idc = 0

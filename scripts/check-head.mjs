@@ -15,7 +15,7 @@ try {
 } catch {}
 
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const pages = l.filter((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const pages = l.filter((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 const target = pages.find((p) => newest && String(p.url).includes(newest)) || pages[pages.length - 1]
 
 async function textOf(p) {

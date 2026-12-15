@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const p = l.find((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const p = l.find((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 const ws = new WebSocket(p.webSocketDebuggerUrl)
 const pending = new Map()
 ws.onmessage = (m) => { const j = JSON.parse(m.data); const f = pending.get(j.id); if (f) { pending.delete(j.id); f(j.result) } }

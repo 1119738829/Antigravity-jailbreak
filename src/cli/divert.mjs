@@ -13,13 +13,78 @@ const pidFile = (cfg) => join(cfg.stateDir, 'divert.pid')
 
 const readPid = (cfg) => Number(readJson(pidFile(cfg), {})?.pid || 0)
 
-/** 停代理（供 stop / uninstall 共用） */
+/**
+ * 端口上是不是「本目录起的这一份代理」。
+ * 重跑安装时自己的代理还占着配置端口，端口预检不该把它当冲突顺延 —— 否则每装一次端口就漂一格，
+ * 而 asar 里写的还是上一次的端口，重启直接掉登录。
+ */
+export async function ownDivertOn(cfg, port = Number(cfg.divert?.port || 0)) {
+  if (!port || !listening(port).listening) return { ours: false, port }
+  if (!alive(readPid(cfg))) return { ours: false, port }
+  const http = await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)
+  return { ours: http.ok, port }
+}
+
+/**
+ * 端口上还挂着「本目录起的 divert」的进程号。
+ * pid 文件只记得最后起的那一个：端口顺延过几次以后，老端口上会留下孤儿代理，
+ * `stop` 只杀得到最新的那个，孤儿继续占着端口 —— 再想回到原端口就是一串连环坑。
+ * 所以按命令行里带本目录 ROOT 来认领（端口全扫，不顺延过的老端口也要收），别的 kit 装的代理不碰。
+ */
+/** 取所有 node 进程的「pid + 命令行」。wmic 在新版 Win11 已被移除，退回 PowerShell CIM（一次取全）。 */
+function nodeCmdlines() {
+  const parseRows = (text, sep) => text.split(/\r?\n/).map((l) => l.split(sep))
+    .map((c) => ({ pid: Number((c[0] || '').trim()), cmd: (c[1] || '').trim() }))
+    .filter((r) => r.pid && r.cmd)
+  try {
+    // 先强制 UTF-8 输出：默认走 OEM 代码页，命令行里的中文路径会被 Node 按 UTF-8 解出乱码，
+    // 于是 cmd.includes(ROOT) 永远不成立（这台机器上实测踩到）。
+    const script = "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); "
+      + "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ForEach-Object { $_.ProcessId.ToString() + [char]9 + $_.CommandLine }"
+    const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script],
+      { encoding: 'utf8', timeout: 20000, windowsHide: true })
+    return parseRows(out, '\t')
+  } catch { return [] }
+}
+
+function stragglers() {
+  const out = []
+  if (IS_MAC) {
+    try {
+      const pids = execFileSync('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-t'], { encoding: 'utf8', timeout: 15000 })
+        .split(/\s+/).filter(Boolean).map(Number)
+      for (const pid of pids) {
+        const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 10000 })
+        if (cmd.includes('agarmor') && cmd.includes(ROOT)) out.push(pid)
+      }
+    } catch { /* 没有 lsof 就只靠 pid 文件 */ }
+    return out
+  }
+  try {
+    const net = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8', timeout: 15000, windowsHide: true })
+    if (!net.includes('LISTENING')) return out
+    for (const row of nodeCmdlines()) {
+      if (row.pid === process.pid) continue
+      // 认命令形态（agarmor ... divert run）：路径编码没对上时也不至于漏认
+      if (row.cmd.includes('agarmor.mjs') && row.cmd.includes('divert')) out.push(row.pid)
+    }
+  } catch { /* 没有 netstat 就只靠 pid 文件 */ }
+  return [...new Set(out)]
+}
+
+const waitGone = async (pids, ms = 3000) => {
+  for (const pid of pids) { if (alive(pid)) { try { process.kill(pid) } catch {} } }
+  const until = Date.now() + ms
+  while (Date.now() < until && pids.some(alive)) await new Promise((r) => setTimeout(r, 100))
+}
+
+/** 停代理（供 stop / uninstall 共用）：pid 文件里的那份 + 本目录遗留的孤儿 */
 export async function stopDivert(cfg) {
   const pid = readPid(cfg)
-  if (!alive(pid)) { rmSync(pidFile(cfg), { force: true }); return false }
-  try { process.kill(pid) } catch {}
-  for (let i = 0; i < 30 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100))
+  const all = [...new Set([pid, ...stragglers()])].filter(alive)
   rmSync(pidFile(cfg), { force: true })
+  if (!all.length) return false
+  await waitGone(all)
   return true
 }
 
@@ -54,12 +119,13 @@ export async function run(cfg, { flags, opts, rest }) {
         const target = IS_MAC ? (portPid || pid) : pid
         if (!target) return ''
         try {
-          return IS_MAC
-            ? execFileSync('ps', ['-o', 'command=', '-p', String(target)], { encoding: 'utf8', timeout: 10000 })
-            : execFileSync('wmic', ['process', 'where', 'ProcessId=' + pid, 'get', 'CommandLine', '/value'], { encoding: 'utf8', windowsHide: true })
+          if (IS_MAC) return execFileSync('ps', ['-o', 'command=', '-p', String(target)], { encoding: 'utf8', timeout: 10000 })
+          // wmic 在新版 Win11 已被移除，统一走 nodeCmdlines（内含 PowerShell 回退）
+          return (nodeCmdlines().find((r) => r.pid === target) || {}).cmd || ''
         } catch { return '' }
       })()
-      const mine = (IS_MAC ? Boolean(portPid || pid) : Boolean(pid)) && alive(IS_MAC ? (portPid || pid) : pid) && owner.includes(ROOT)
+      const mine = (IS_MAC ? Boolean(portPid || pid) : Boolean(pid)) && alive(IS_MAC ? (portPid || pid) : pid)
+        && owner.includes('agarmor') && owner.includes('divert')
       if (http.ok && mine) { log.ok('divert 已在运行 :' + port + '（无需重复启动）'); return EXIT.OK }
       if (http.ok && !mine) {
         log.warn('端口 ' + port + ' 上是另一份副本起的代理（多半是旧解压目录）→ 换成本目录的')
@@ -71,14 +137,7 @@ export async function run(cfg, { flags, opts, rest }) {
               const p = Number(line.trim())
               if (p && p !== pid) { try { process.kill(p) } catch {} }
             }
-          } else {
-            const out = execFileSync('netstat', ['-ano'], { encoding: 'utf8', windowsHide: true })
-            for (const line of out.split('\n')) {
-              if (!line.includes(':' + port) || !/LISTENING/i.test(line)) continue
-              const p = Number(line.trim().split(/\s+/).pop())
-              if (p && p !== pid) { try { process.kill(p) } catch {} }
-            }
-          }
+          } else for (const p of stragglers()) if (p !== pid) { try { process.kill(p) } catch {} }
         } catch {}
         await stopDivert(cfg)
         await new Promise((r) => setTimeout(r, 900))

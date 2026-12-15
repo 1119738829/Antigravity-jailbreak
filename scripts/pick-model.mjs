@@ -3,7 +3,7 @@
 const want = process.argv[2]
 if (!want) { console.log('用法: node scripts/pick-model.mjs "<模型名>"'); process.exit(1) }
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const pages = l.filter((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const pages = l.filter((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 const p = pages[pages.length - 1]
 const ws = new WebSocket(p.webSocketDebuggerUrl)
 const pending = new Map(); let id = 0

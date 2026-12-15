@@ -7,7 +7,7 @@ for (let i = 1; i <= N; i++) {
   let line = 't=' + i * MS + 'ms '
   try {
     const list = await (await fetch('http://127.0.0.1:9222/json')).json()
-    const pages = list.filter((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+    const pages = list.filter((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
     if (!pages.length) { console.log(line + 'no-app-page'); continue }
     for (const p of pages) {
       const ws = new WebSocket(p.webSocketDebuggerUrl)

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 const list = await (await fetch('http://127.0.0.1:9222/json')).json()
-const t = list.find((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const t = list.find((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 if (!t) { console.log('no-app-page'); process.exit(1) }
 const ws = new WebSocket(t.webSocketDebuggerUrl)
 const pending = new Map()

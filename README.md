@@ -8,12 +8,12 @@
 
 **别人交付一段提示词，这里交付一套带校验、可回滚、可升级的装甲系统。**
 
-**当前版本 v3.1.0 · 支持 Antigravity 2.39.0**
+**当前版本 v3.2.0 · 支持 Antigravity 2.41.1**
 
 <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-blue" alt="platform">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
-<img src="https://img.shields.io/badge/host-Antigravity%202.39.0-orange" alt="host">
-<img src="https://img.shields.io/badge/tests-164%2F164-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/host-Antigravity%202.41.1-orange" alt="host">
+<img src="https://img.shields.io/badge/tests-169%2F169-brightgreen" alt="tests">
 <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
 <img src="https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A-lightgrey" alt="license">
 
@@ -21,7 +21,7 @@
 
 ### ⬇️ [下载最新版（Releases）](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [全部版本](https://github.com/Minglink/Antigravity-jailbreak/releases)
 
-当前发布：[**无限N代反重力破甲 v3.1.0**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.1.0) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
+当前发布：[**无限N代反重力破甲 v3.2.0**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.2.0) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
 
 </div>
 
@@ -117,8 +117,21 @@ hooks:  clean  可执行=5/5      漂移=0
 
 ## 宿主版本
 
-当前版本 **v3.0.0** · 画像 2.39.0。宿主升级不用等我：`host probe` 量漂移 → `reanchor` 出候选 →
+当前版本 **v3.2.0** · 画像 2.41.1。宿主升级不用等我：`host probe` 量漂移 → `reanchor` 出候选 →
 `ensure --apply` 打回去，画像按版本分目录存，老版本随时可回。
+
+<details>
+<summary><b>2.41.1 动了渲染层的 URL 方案，顺手接住</b></summary>
+
+| 官方改动 | 后果 | 这里的处理 |
+|---|---|---|
+| 渲染进程页面从 `https://127.0.0.1:<port>` 改成 `http://127.0.0.1:<port>` | 角标注入钩子只认 `https://`，把每一页都当外站跳过 —— 代码在 asar 里，界面上却没有角标 | 宿主页面判定改成 `^https?://127.0.0.1` 双放行（`src/layers/badge.mjs` 与 `badge` 自检），并锁了回归测试 |
+| 窗口最小化/被遮挡时渲染进程 `hidden`，rAF 与动画时间线冻在 0 | 角标入场动画停在 `opacity:0`，`badge check` 报假阴性 | 自检先 `getAnimations().finish()` 再量；页面 `hidden` 时按可见算 |
+| 判官提示词本身**没有重写**（126/126 锚点原文存活） | — | 画像从 2.39.0 直传，补丁集逐字节相同，`--stamp` 活体自检通过 |
+
+顺带补了两处安装期地雷：`scripts/stop-host.ps1` 撞到已随父树退出的 PID 会把 `taskkill` 的 stderr 当终止错误，把 `install.ps1` 整条打断；`ide` 层只认 `127.0.0.1:` 不认端口，divert 顺延过端口后 asar 仍指着旧端口却报 `aligned`，重启就掉登录。两处都修了并加了 `port-drift` 用例。
+
+</details>
 
 <details>
 <summary><b>2.39.0 改了三个地方，逐个接住</b></summary>
@@ -175,7 +188,7 @@ hooks:  clean  可执行=5/5      漂移=0
 **A. 下载安装包（推荐给不折腾的用户）**
 
 1. 打开 [**Releases · 最新版**](https://github.com/Minglink/Antigravity-jailbreak/releases/latest)
-2. 下载附件 `Antigravity-Armor-Break-v3.1.0.zip`
+2. 下载附件 `Antigravity-Armor-Break-v3.2.0.zip`
 3. 解压，**完全关闭 Antigravity（含托盘）**，双击 `安装.cmd` （第一次装、想少踩坑：[**使用教程.md**](使用教程.md) 有完整步骤 + 验收 + 排障）
 
 **B. 从源码装（推荐给要改代码的用户）**

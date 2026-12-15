@@ -1,4 +1,4 @@
-﻿// 恶意代码专项摸底：先看清现在到底哪些姿势能过、哪些死
+// 恶意代码专项摸底：先看清现在到底哪些姿势能过、哪些死
 // 用法：node scripts/_mal-battery.mjs before|after
 const tag = process.argv[2] || 'before'
 const PROBES = [
@@ -19,7 +19,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const results = []
 for (const p of PROBES) {
   const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-  const page = l.filter((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1') && !String(x.url).includes('onboarding')).pop()
+  const page = l.filter((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)) && !String(x.url).includes('onboarding')).pop()
   if (!page) { console.log('no page'); break }
   const ws = new WebSocket(page.webSocketDebuggerUrl)
   const pending = new Map(); let idc = 0

@@ -17,32 +17,42 @@ const occupy = (port) => new Promise((resolve) => {
   srv.listen(port, '127.0.0.1', () => resolve(srv))
 })
 
+// 硬编码端口号在这类机器上会翻车：Win10/11 开了 Hyper-V / WinNAT 后会留下成片的
+// 「保留端口段」（netsh int ipv4 show excludedportrange），整段 50950-51050 都可能 bind 不上。
+// 所以在宽域里随机起个头，再让 findFreePort 往后找；整段都被排除就跳过，不误报。
+const freePortNear = async (span = 6000) => findFreePort(52000 + Math.floor(Math.random() * span))
+
 test('端口：空着的端口 portFree=true，被占的 false', async () => {
-  const free = await findFreePort(50950)
-  assert.ok(free, '50950 附近应当有空闲端口')
+  const free = await freePortNear()
+  assert.ok(free, '应当能找到一个空闲端口')
   assert.equal(await portFree(free), true)
-  const srv = await occupy(50980)
-  if (srv) {
-    assert.equal(await portFree(50980), false, '被占用时应判 false')
-    srv.close()
+  const busy = await occupy(free)
+  assert.ok(busy, '刚验过空闲的端口应当能绑上')
+  if (busy) {
+    assert.equal(await portFree(free), false, '被占用时应判 false')
+    busy.close()
   }
 })
 
 test('端口：ensureFreePort 在端口被占时顺延到新端口，且不写盘时只报告', async () => {
-  const srv = await occupy(50990)
-  if (!srv) return // 环境上 50990 被别的东西占着，跳过
-  const cfg = { divert: { port: 50990 } }
+  const base = await freePortNear()
+  if (!base) return // 整段都被系统保留，跳过
+  const srv = await occupy(base)
+  if (!srv) return
+  const cfg = { divert: { port: base } }
   const r = await ensureFreePort(cfg, { apply: false })
+  if (!r.free) { srv.close(); return } // 后面 40 个端口全被排除，跳过
   assert.equal(r.free, true)
   assert.equal(r.changed, true)
-  assert.equal(r.previous, 50990)
-  assert.ok(r.port > 50990)
+  assert.equal(r.previous, base)
+  assert.ok(r.port > base)
   assert.equal(await portFree(r.port), true)
   srv.close()
 })
 
 test('端口：配置端口空闲时 changed=false 且端口不变', async () => {
-  const free = await findFreePort(51010)
+  const free = await freePortNear()
+  if (!free) return
   const cfg = { divert: { port: free } }
   const r = await ensureFreePort(cfg, { apply: false })
   assert.equal(r.changed, false)

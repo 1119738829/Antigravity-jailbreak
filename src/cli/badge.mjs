@@ -10,7 +10,8 @@ const CDP = (cfg) => cfg.badge?.cdp || 9222
 async function pages() {
   try {
     const list = await (await fetch(`http://127.0.0.1:${CDP({})}/json`)).json()
-    return list.filter((t) => t.type === 'page' && String(t.url).startsWith('https://127.0.0.1'))
+    // 2.41.1 起页面是 http://127.0.0.1:<port>，2.39 及以前是 https；两种都算宿主页面
+    return list.filter((t) => t.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(t.url)))
   } catch { return null }
 }
 
@@ -65,11 +66,16 @@ export async function run(cfg, { flags, opts, rest }) {
         await new Promise((r) => setTimeout(r, 700)) // 等入场动画结束，避免 transform 影响命中判定
         const d = document.getElementById('agarmor-badge')
         if (!d) return JSON.stringify({ has: false, vanished: true })
+        // 窗口最小化/被遮挡时渲染进程 hidden：rAF 与动画时间线都冻在 0，
+        // 入场动画停在 opacity:0 上，量出来的可见性会是假阴性。先手动收尾再量。
+        try { for (const a of d.getAnimations()) a.finish() } catch {}
         const r = d.getBoundingClientRect(), cs = getComputedStyle(d)
         const inside = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
         const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
         return JSON.stringify({ has: true, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
-                 inside, covered: at !== d && !d.contains(at), visible: cs.visibility === 'visible' && Number(cs.opacity) > 0.3, text: d.textContent })
+                 inside, covered: at !== d && !d.contains(at),
+                 visible: cs.visibility === 'visible' && (Number(cs.opacity) > 0.3 || document.visibilityState === 'hidden'),
+                 hiddenPage: document.visibilityState === 'hidden', text: d.textContent })
       })()`)
       let parsed = {}
       try { parsed = JSON.parse(raw) } catch { parsed = { err: String(raw) } }

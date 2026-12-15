@@ -15,10 +15,17 @@ function Stop-AntigravityAndWait {
     $procs = @(Get-Process -Name $n -ErrorAction SilentlyContinue)
     if ($procs.Count -eq 0) { continue }
     $killed += $procs.Count
+    # taskkill 撞到"进程已随父树先死"会在 stderr 打 ERROR，而调用方
+    # install.ps1 的 $ErrorActionPreference='Stop' 会把它当终止错误直接退出。
+    # 这里临时降级并把输出整条吞掉，杀不掉就交给下面的轮询/调用方兜底。
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     foreach ($p in $procs) {
+      if (-not (Get-Process -Id $p.Id -ErrorAction SilentlyContinue)) { continue }
       # /T = 连子进程树一起；/F = 强制
-      & taskkill.exe /F /T /PID $p.Id 2>$null | Out-Null
+      & taskkill.exe /F /T /PID $p.Id 2>&1 | Out-Null
     }
+    $ErrorActionPreference = $prevEap
   }
   if ($killed -eq 0) { return 0 }
 

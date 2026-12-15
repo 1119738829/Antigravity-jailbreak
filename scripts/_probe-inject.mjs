@@ -1,6 +1,6 @@
 import { BADGE_JS } from '../src/layers/badge.mjs'
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const p = l.find((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const p = l.find((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 const ws = new WebSocket(p.webSocketDebuggerUrl)
 await new Promise((r) => { ws.onopen = r })
 const send = (id, method, params) => new Promise((res) => { const h = (m) => { const j = JSON.parse(m.data); if (j.id === id) { ws.removeEventListener('message', h); res(j) } }; ws.addEventListener('message', h); ws.send(JSON.stringify({ id, method, params })) })

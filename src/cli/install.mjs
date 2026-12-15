@@ -11,6 +11,7 @@ import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as update from '../layers/update.mjs'
 import { signAppBundle } from '../util/platform.mjs'
+import { ownDivertOn } from './divert.mjs'
 
 export const LAYERS = { baseline, rules, hooks, ide, binary, update }
 
@@ -40,6 +41,12 @@ export function run(cfg, { flags, opts }) {
 
 async function ensurePortThenInstall(cfg, ctx) {
   const { flags } = ctx
+  // 自己的代理还在配置端口上跑 → 直接沿用，别把自己当冲突顺延（重跑安装是常规动作）
+  const own = await ownDivertOn(cfg)
+  if (own.ours) {
+    log.info('divert: 本目录代理已在跑，端口 ' + own.port + ' 沿用')
+    return installLayers(cfg, ctx)
+  }
   const r = await ensureFreePort(cfg, { apply: Boolean(flags.apply) })
   if (!r.free) {
     log.error('divert: 找不到可用端口（' + (r.error || 'no-free-port') + '）—— 先关掉占用端口的程序')

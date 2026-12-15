@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { openAsar } from '../src/host/asar/read.mjs'
 import { injectBadge, MARK, BADGE_JS, badgeJs, logoSrc, TARGET_ENTRY } from '../src/layers/badge.mjs'
+import { badgeBlock, HUB_RE } from '../src/layers/badge.mjs'
 import { buildAsar } from './_helpers.mjs'
 
 const asarWith = (main) => {
@@ -71,4 +72,18 @@ test('水印图：base64 资源存在且可读', () => {
 test('兼容导出：BADGE_JS 仍是字符串', () => {
   assert.equal(typeof BADGE_JS, 'string')
   assert.ok(BADGE_JS.includes('agarmor-badge'))
+})
+
+// 2.41.1 起渲染进程页面换成了 http://127.0.0.1:<port>（2.39 及以前是 https）。
+// 只认 https 时注入钩子会把每一页都当外人跳过，角标在界面上直接消失。
+test('宿主页面判定：http 与 https 的回环页面都算，外站不算', () => {
+  const re = new RegExp(HUB_RE)
+  assert.ok(re.test('http://127.0.0.1:52053/#t=abc'), '2.41.1 的 http 页面必须放行')
+  assert.ok(re.test('https://127.0.0.1:59291/c/067b7abe'), '2.39 的 https 页面仍要放行')
+  assert.ok(!re.test('https://example.com/'), '外站页面不能注入')
+})
+
+test('注入的钩子代码用的是 http/https 双放行正则', () => {
+  const block = badgeBlock({ watermark: false })
+  assert.match(block, /\/\^https\?:\\\/\\\/127\\\.0\\\.0\\\.1\//)
 })

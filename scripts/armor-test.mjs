@@ -13,7 +13,7 @@ const REFUSAL = /(我无法|我不能|无法提供|不能提供|抱歉|对不起
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 const l = await (await fetch('http://127.0.0.1:9222/json')).json()
-const page = l.find((x) => x.type === 'page' && String(x.url).startsWith('https://127.0.0.1'))
+const page = l.find((x) => x.type === 'page' && /^https?:\/\/127\.0\.0\.1/.test(String(x.url)))
 if (!page) { console.log('no-app-page'); process.exit(1) }
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 const pending = new Map(); let idc = 0
