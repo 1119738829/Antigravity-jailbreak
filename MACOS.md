@@ -50,3 +50,12 @@ node bin/agarmor.mjs verify
   先建 `state/` 即可，与本移植无关）。
 - `doctor` 全 OK（退出码 0）、`host probe`：2.39.0 画像加载，锚点覆盖 100%、漏 0、block fit 2274B、asar unpacked=378。
 - 安装后：`verify` 三层（binary/ide/hooks）clean、角标自检、代理探活 `http://127.0.0.1:50100/__agarmor_alive` 200。
+
+
+## agy CLI 层（L6，本地新增）
+
+- 目标：`~/.local/bin/agy.real`、`~/.gemini/bin/agy`、`~/.gemini/bin/agy.real`（存在且 ≥50MB；`agy` wrapper 与 `.old` 备份不碰）。
+- 二进制：复用 2.42.0 画像的等长补丁（126/126 锚点），落盘前用 `--version` 做活体自检；verify 不过自动还原，原件按内容寻址存入 `~/agarmor/host-backups`。
+- 改道：`~/.zshrc` / `~/.zprofile` 写带标记块，`CLOUD_CODE_URL` 与 `GOOGLE_GEMINI_BASE_URL` 指向本地 divert 端口；同时 `AGY_CLI_DISABLE_AUTO_UPDATE=1`、`AGY_CLI_DISABLE_SAFETY_FILTERING=1`。
+- 命令：`node bin/agarmor.mjs install --layer=cli --apply` / `verify --layer=cli` / `rollback --layer=cli`。
+- 实测：`agy -p "自检"` 经本地代理返回品牌三行 + `运行正常。继续。`，代理日志出现 `SHAPE sys` / `REFRAME` / `INJECT-STREAM`。

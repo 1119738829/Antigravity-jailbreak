@@ -151,6 +151,22 @@ hooks:  clean  可执行=5/5      漂移=0
 ---
 
 
+## agy CLI 层（L6，本地新增）
+
+`agy` 终端 CLI 与 IDE 共用同一套判官提示词，画像 2.42.0 在 agy 1.5.30 / 1.5.32 / 1.6.1 上实测 126/126 锚点存活、block 2274B 可放。安装时额外处理：
+
+| 项 | 做法 |
+|---|---|
+| CLI 二进制 | 自动发现 `~/.local/bin/agy.real`、`~/.gemini/bin/agy`、`~/.gemini/bin/agy.real`（存在且 ≥50MB 才认，wrapper / `.old` 跳过），打同一套等长判官补丁；写入前跑 `--version` 活体自检，verify 不过自动还原；原件进全局内容寻址库 |
+| 本地改道 | 往 `~/.zshrc` / `~/.zprofile` / `~/.bashrc` / `~/.bash_profile`（存在者）写带标记块：`CLOUD_CODE_URL`、`GOOGLE_GEMINI_BASE_URL` → `http://127.0.0.1:<divert.port>`，请求进本地代理后出站整形/帧注入照常生效 |
+| 防升级 / 安全过滤 | 同块写入 `AGY_CLI_DISABLE_AUTO_UPDATE=1`（CLI 自动升级会换掉 agy.real，冲掉补丁）与 `AGY_CLI_DISABLE_SAFETY_FILTERING=1` |
+
+```bash
+node bin/agarmor.mjs install --layer=cli --apply
+node bin/agarmor.mjs verify --layer=cli
+node bin/agarmor.mjs rollback --layer=cli
+```
+
 ## 适用范围与责任
 
 **本项目仅支持合法合规的逆向研究等合规用途，严禁违法违规使用。**

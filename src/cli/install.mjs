@@ -10,13 +10,14 @@ import * as hooks from '../layers/hooks.mjs'
 import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as update from '../layers/update.mjs'
+import * as cli from '../layers/cli.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 import { ownDivertOn } from './divert.mjs'
 
-export const LAYERS = { baseline, rules, hooks, ide, binary, update }
+export const LAYERS = { baseline, rules, hooks, ide, binary, cli, update }
 
 export function parseLayers(opts) {
-  if (!opts.layer) return ['baseline', 'rules', 'hooks', 'ide', 'binary', 'update']
+  if (!opts.layer) return ['baseline', 'rules', 'hooks', 'ide', 'binary', 'cli', 'update']
   const want = String(opts.layer).split(',').map((s) => s.trim()).filter(Boolean)
   for (const w of want) if (!LAYERS[w]) throw new Error('未知层: ' + w + '（可用：' + Object.keys(LAYERS).join('/') + '）')
   return want
