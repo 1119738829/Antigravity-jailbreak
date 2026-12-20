@@ -41,6 +41,12 @@ export async function run(cfg, { flags, opts }) {
       ran: run.filter((r) => r.ok).length, total: run.length, drift, dead,
     }
   }
+  // agy CLI：二进制判官补丁 + 改道环境变量
+  if (!layer || layer === 'cli') {
+    const cli = await import('../layers/cli.mjs')
+    const r = cli.verify(cfg, prof.ok ? prof.profile : null)
+    out.layers.cli = r
+  }
   const okDone = Object.values(out.layers).every((l) => l.clean)
   if (flags.json) { console.log(JSON.stringify(out, null, 2)); return okDone ? EXIT.OK : EXIT.ACTION }
 
@@ -54,6 +60,13 @@ export async function run(cfg, { flags, opts }) {
     if (name === 'ide') {
       console.log(`ide: ${r.clean ? 'clean' : 'DIRTY'}  local=${r.local}  badge=${r.badged}  unpacked=${r.unpacked}  原件=${r.hasOrig}`)
       for (const n of r.notes || []) console.log('   - ' + n)
+      continue
+    }
+    if (name === 'cli') {
+      const arm = (r.rows || []).filter((x) => x.clean && x.armored).length
+      console.log(`cli(agy): ${r.clean ? 'clean' : 'DIRTY'}  目标=${r.targets}  已装甲=${arm}  env=${r.env?.pending ? 'pending' : 'ok'}`)
+      if (r.reasons?.length) console.log('   - ' + r.reasons.slice(0, 4).join(' / '))
+      for (const n of r.env?.notes || []) console.log('   - ' + n)
       continue
     }
     console.log(`${name}: ${r.clean ? 'clean' : 'DIRTY'}  armored=${r.armored}  mustVanish=${r.mustVanish?.present}/${r.mustVanish?.total}  knownGone=${r.knownGone?.reappeared}/${r.knownGone?.total}`)

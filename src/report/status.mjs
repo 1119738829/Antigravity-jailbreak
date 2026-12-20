@@ -9,6 +9,7 @@ import { remainingMs } from '../state/settle.mjs'
 import { scriptDrift, hasBom, hookLiveness } from '../layers/hooks.mjs'
 import * as baseline from '../layers/baseline.mjs'
 import * as rules from '../layers/rules.mjs'
+import * as cli from '../layers/cli.mjs'
 import { status as updateStatus } from '../layers/update.mjs'
 import { MARK as BADGE_MARK } from '../layers/badge.mjs'
 import { processRunning } from '../probe/alive.mjs'
@@ -38,6 +39,7 @@ export const RED_LABEL = {
   hookDead: '钩子跑不起来（2.39 起是静默放行，等于没有）',
   baselinePending: 'L0 基线未对齐',
   rulesPending: 'L1 规则未对齐',
+  cliPending: 'agy CLI 层未对齐',
 }
 
 export function collectStatus(cfg) {
@@ -126,6 +128,9 @@ export function collectStatus(cfg) {
   try { out.layers.rules = rules.status(cfg) } catch { out.layers.rules = { pending: 0, notes: ['error'] } }
   if (out.layers.baseline.pending) red('baselinePending', (out.layers.baseline.notes || []).join(','))
   if (out.layers.rules.pending) red('rulesPending', (out.layers.rules.notes || []).join(','))
+  // L6 agy CLI 层
+  try { out.layers.cli = cli.status(cfg, {}) } catch (e) { out.layers.cli = { pending: 1, notes: ['error:' + e.message], targets: 0 } }
+  if (out.layers.cli.pending) red('cliPending', (out.layers.cli.notes || []).slice(0, 2).join(','))
   // 更新器冻结状态
   try { out.layers.update = updateStatus(cfg) } catch { out.layers.update = { pending: 0, notes: ['error'] } }
   if (out.layers.update.notes?.includes('should-freeze')) red('updateUnfrozen')
@@ -155,6 +160,8 @@ export function statusLines(s) {
   L.push(`戳        ${s.layers.stamp ? s.layers.stamp.at : 'never applied'}`)
   L.push(`baseline  ${s.layers.baseline?.pending ? 'pending ' + s.layers.baseline.notes.join(',') : 'aligned'}`)
   L.push(`rules     ${s.layers.rules?.pending ? 'pending ' + s.layers.rules.notes.join(',') : 'aligned ' + (s.layers.rules?.bytes ?? '') + 'B'}`)
+  const c = s.layers.cli
+  if (c) L.push(`agy CLI   ${c.targets ? `目标=${c.targets}  env=${c.env?.block ? (c.env.pending ? '待更新' : '已改道') : '无'}` : '未检测到 agy'}`)
   L.push(`进程      app=${s.processes.app ? '运行中' : '停'}  ls=${s.processes.ls ? '在' : '无'}`)
   L.push(`BYOK      ${s.byok?.detected ? '已启用' : '未检测到'}${s.byok?.detected ? '（长这样：' + s.byok.hits[0] + '）' : ''}`)
   if (s.reds.length) {
