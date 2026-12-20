@@ -1,11 +1,11 @@
 // 参数：只认白名单，未知参数报错（防止 --aply 这种静默拼错）
 export const FLAGS = new Set([
   'apply', 'json', 'force', 'force-foreign', 'dry', 'with-acl', 'clean', 'with-hosts',
-  'help', 'version', 'all', 'verbose',
+  'help', 'version', 'all', 'verbose', 'watchdog', 'lite',
 ])
 export const OPTS = new Set([
   'layer', 'workspaces', 'attempts', 'target', 'gate-mode', 'accept', 'accept-all',
-  'dir', 'out', 'host', 'patches', 'limit', 'mode', 'port', 'id', 'cdp',
+  'dir', 'out', 'host', 'patches', 'limit', 'mode', 'port', 'id', 'cdp', 'interval',
 ])
 
 export class ArgError extends Error {}
@@ -47,12 +47,12 @@ export const USAGE = `agarmor <command> [options]
   verify   [--json] [--layer=]          审计
   doctor   [--json]                     环境门
   host probe [--json]                   宿主画像 / 锚点存活 / 形状门
-  install  [--apply] [--layer=]         分层安装（默认 dry-run）
+  install  [--apply] [--layer=] [--lite] 分层安装（默认 dry-run）
   ensure   [--apply] [--force]          幂等自愈
   rollback --layer=                      单层还原
   uninstall [--apply]                   全量逆放
   reanchor [--accept=|--accept-all]     重锚流水线
-  divert   <start|stop|status>          改道代理
+  divert   <start|stop|status|watchdog> 改道代理（--watchdog 启看门狗）
   rules    <audit|disarm>               规则注入位
   armor    <status|edit|reset>          装甲正文覆盖位
   probe    <bank|measure|alive> [--gate-mode=observe|enforce]

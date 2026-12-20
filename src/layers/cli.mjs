@@ -314,7 +314,7 @@ export function rollback(cfg, profile = null) {
 
 export function verify(cfg, profile = null) {
   const targets = cliTargets()
-  if (!targets.length) return { clean: true, targets: 0, env: envStatus(cfg), rows: [] }
+  if (!targets.length) return { clean: true, targets: 0, env: { pending: 0, notes: [] }, rows: [] }
   const prof = profile || loadProfile(cfg).profile
   if (!prof) return { clean: false, targets: targets.length, reasons: ['no-profile'], rows: [], env: envStatus(cfg) }
   const rows = targets.map((file) => {

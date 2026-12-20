@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { loadProfile } from '../src/host/profile.mjs'
 import { trimHistory, remapTarget } from '../src/layers/divert.mjs'
 import { parseLayers } from '../src/cli/install.mjs'
+import { parseArgs } from '../src/util/args.mjs'
 
 test('autoAdaptProfile：遇到未知宿主小版本时，自动以最高已有画像为模板重锚并落盘', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agarmor-adapt-'))
@@ -93,4 +94,10 @@ test('remapTarget：支持 modelMap 前缀映射与升档切换 escalateModel', 
 
 test('parseLayers：--lite 只安装零修改宿主的 L0-L2 层', () => {
   assert.deepEqual(parseLayers({}, { lite: true }), ['baseline', 'rules', 'hooks'])
+})
+
+test('parseArgs：v3.5 新增参数 --watchdog / --lite / --interval 均在白名单内', () => {
+  assert.equal(parseArgs(['start', '--watchdog']).flags.watchdog, true)
+  assert.equal(parseArgs(['--lite', '--apply']).flags.lite, true)
+  assert.equal(parseArgs(['watchdog', '--interval=5000']).opts.interval, '5000')
 })
