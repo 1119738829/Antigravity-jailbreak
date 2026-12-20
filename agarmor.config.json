@@ -12,7 +12,10 @@
                    "probeRetry":  1,
                    "proxy":  "",
                    "escalate":  false,
-                   "brandInSystem":  false
+                   "brandInSystem":  false,
+                   "maxHistoryTurns":  24,
+                   "modelMap":  {},
+                   "escalateModel":  ""
                },
     "badge":  {
                   "enabled":  true

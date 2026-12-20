@@ -40,6 +40,11 @@ export const DEFAULTS = {
     // inject 车道的首包门卫：判到坏结果（过滤提示/无可见正文/开场拒答）就静默升档重发
     probeGate: true,
     probeRetry: 1,
+    // 长会话自动瘦身：超过阈值只保留首轮 + 最近 N 轮，避免历史累积拒答噪音与超额耗 token（0=关闭）
+    maxHistoryTurns: 24,
+    // 可选模型定向重映射（如 { "gemini-": "gemini-4-neon" }）与首包失败升档模型
+    modelMap: {},
+    escalateModel: '',
   },
   hud: { port: 50101 },
   badge: { enabled: true },

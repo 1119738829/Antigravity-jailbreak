@@ -1,9 +1,9 @@
 {
     "name":  "agarmor",
-    "version":  "3.4.1",
+    "version":  "3.5.0",
     "private":  true,
     "type":  "module",
-    "description":  "Antigravity armor engine v3.4 · 2.42.0 dual-platform exact + agy CLI L6 + probeGate tool-call/thinking/stream fixes + Hyper-V port fallback",
+    "description":  "Antigravity armor engine v3.5 · auto-reanchor host upgrades + proxy watchdog + long-session trim + model routing + --lite mode",
     "bin":  {
                 "agarmor":  "bin/agarmor.mjs"
             },

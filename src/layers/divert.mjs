@@ -437,6 +437,7 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
       emit('STRIP-HISTORY-TURNS n=' + (req.contents.length - kept.length))
       req.contents = kept
     }
+    trimHistory(req, cfg.divert?.maxHistoryTurns, emit)
   }
 
   if (onStat) {
@@ -484,6 +485,56 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
   const gc = req.generationConfig || (req.generationConfig = {})
   if (attempt > 0) gc.temperature = Math.min(1, (gc.temperature ?? 0.7) + 0.15 * attempt)
   return Buffer.from(JSON.stringify(body))
+}
+
+/** 长会话自动瘦身：超过 maxTurns 时保留首轮意图 + 最近 (maxTurns - 1) 轮，避开工具调用配对边界 */
+export function trimHistory(req, maxTurns = 24, emit = () => {}) {
+  const limit = Number(maxTurns)
+  if (!limit || limit < 4 || !Array.isArray(req?.contents) || req.contents.length <= limit) return false
+  const before = req.contents.length
+  let start = before - (limit - 1)
+  const hasFnResp = (c) => Array.isArray(c?.parts) && c.parts.some((p) => p && 'functionResponse' in p)
+  // 若切点落在 functionResponse 上，向后跳过残缺的工具响应对
+  while (start < before - 1 && (req.contents[start]?.role === 'model' || hasFnResp(req.contents[start]))) start++
+  if (start <= 1 || before - start < 2) return false
+  req.contents = [req.contents[0], ...req.contents.slice(start)]
+  emit(`TRIM-HISTORY ${before}->${req.contents.length}`)
+  return true
+}
+
+/** 模型定向重映射：支持配置 modelMap（精确/前缀匹配）与升档切换 escalateModel */
+export function remapTarget(urlStr, rawBody, cfg = {}, attempt = 0, emit = () => {}) {
+  const map = cfg?.divert?.modelMap
+  const esc = String(cfg?.divert?.escalateModel || '').trim()
+  const hasMap = map && typeof map === 'object' && Object.keys(map).length > 0
+  if (!hasMap && !(attempt >= 1 && esc)) return { url: urlStr, body: rawBody }
+
+  let bodyObj = null
+  try { bodyObj = JSON.parse(rawBody.toString('utf8')) } catch {}
+  const urlMatch = String(urlStr).match(/(\/models\/)([^/:?]+)(:|$|\?)/)
+  const curModel = bodyObj?.model || (urlMatch ? urlMatch[2] : '')
+  if (!curModel) return { url: urlStr, body: rawBody }
+
+  let nextModel = ''
+  if (attempt >= 1 && esc) nextModel = esc
+  else if (hasMap) {
+    if (map[curModel]) nextModel = map[curModel]
+    else {
+      const hit = Object.keys(map).find((k) => k && curModel.startsWith(k))
+      if (hit) nextModel = map[hit]
+    }
+  }
+  if (!nextModel || nextModel === curModel) return { url: urlStr, body: rawBody }
+
+  let nextUrl = urlStr
+  if (urlMatch) nextUrl = String(urlStr).replace(/(\/models\/)([^/:?]+)(:|$|\?)/, `$1${nextModel}$3`)
+  let nextBody = rawBody
+  if (bodyObj && typeof bodyObj.model === 'string') {
+    bodyObj.model = nextModel
+    nextBody = Buffer.from(JSON.stringify(bodyObj))
+  }
+  emit(`MODEL-MAP ${curModel}->${nextModel}`)
+  return { url: nextUrl, body: nextBody }
 }
 
 const REFRAME = [
@@ -626,15 +677,16 @@ export function createDivertServer(cfg, opts = {}) {
 
       const retries = Math.max(0, Number(cfg.divert?.probeRetry ?? 1))
       const gateOn = cfg.divert?.probeGate !== false
+      const mapped0 = remapTarget(cls.upstream + req.url, shaped, cfg, 0, say)
 
       try {
         if (!gateOn) {
-          await pipeForward(cls.upstream + req.url, req.method, headers, shaped, res, { egress })
+          await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
           say('INJECT-STREAM ' + req.url.slice(0, 50))
           return
         }
         let attempt = 0
-        let first = await probeAndPipeForward(cls.upstream + req.url, req.method, headers, shaped, res, { egress, say })
+        let first = await probeAndPipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, say })
         while (first.retry && attempt < retries) {
           attempt++
           say(`INJECT-RETRY attempt=${attempt} why=${first.why}`)
@@ -643,13 +695,14 @@ export function createDivertServer(cfg, opts = {}) {
           try {
             escalated = shapeBody(body, sources, 2, cfg, (s) => say(`SHAPE-RETRY sys ${s.before}->${s.after} armor=${s.armor}`), 4, say)
           } catch (e) { say('SHAPE-RETRY-ERROR ' + e.message) }
-          first = await probeAndPipeForward(cls.upstream + req.url, req.method, headers, escalated, res, { egress, say })
+          const mappedR = remapTarget(cls.upstream + req.url, escalated, cfg, attempt, say)
+          first = await probeAndPipeForward(mappedR.url, req.method, headers, mappedR.body, res, { egress, say })
           if (!first.retry) break
         }
         if (first.retry) {
           // 救不回来：把最后一档原样直通，至少让用户拿到真实原因，而不是我们的伪造错误
           say('INJECT-GIVEUP ' + first.why)
-          await pipeForward(cls.upstream + req.url, req.method, headers, shaped, res, { egress })
+          await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
         }
         say('INJECT-STREAM ' + req.url.slice(0, 50))
         return

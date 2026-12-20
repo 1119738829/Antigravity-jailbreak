@@ -80,8 +80,8 @@ Write-Host '[*] 开始安装（规则 / 钩子 / 端点改道 / 角标 / 判官�
 & node $Cli install --apply --force
 if ($LASTEXITCODE -ne 0) { Fail '安装过程中有层没打上（看上面输出）。' '可以直接重跑本安装，已对齐的层会自动跳过。' }
 
-# 5) 起代理：这里是硬前置——asar 已经指向本机，代理不活就等于掉登录
-& node $Cli divert start
+# 5) 起代理：这里是硬前置——asar 已经指向本机，代理不活就等于掉登录（顺带拉起后台看门狗）
+& node $Cli divert start --watchdog
 if ($LASTEXITCODE -ne 0) {
   Write-Host ''
   Write-Host '[!] 代理没起来，先把 asar 还原成官方原件（宁可掉装甲，也不掉登录）' -ForegroundColor Yellow

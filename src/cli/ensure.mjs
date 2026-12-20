@@ -18,7 +18,8 @@ import { signAppBundle } from '../util/platform.mjs'
 const SOFT = { baseline, rules, hooks, cli }
 
 export function run(cfg, { flags }) {
-  const prof = loadProfile(cfg)
+  const prof = loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
+  if (prof.adaptedFrom) log.ok(`profile: 自动重锚适配 ${prof.version}（源自 ${prof.adaptedFrom}，覆盖 ${(prof.coverage * 100).toFixed(1)}%）`)
   let worst = EXIT.OK
   let bundleChanged = false
   const rows = []

@@ -1,17 +1,30 @@
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, rmSync } from 'node:fs'
+import { existsSync, rmSync, mkdirSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT } from '../util/args.mjs'
-import { log } from '../util/log.mjs'
+import { log, localStamp } from '../util/log.mjs'
 import { atomicWrite, readJson } from '../util/fs.mjs'
 import { startDivert } from '../layers/divert.mjs'
+import { status as ideStatus } from '../layers/ide.mjs'
 import { listening, probeHttp } from '../probe/alive.mjs'
 import { ROOT } from '../util/paths.mjs'
 import { IS_MAC } from '../util/platform.mjs'
 
 const pidFile = (cfg) => join(cfg.stateDir, 'divert.pid')
+const wdPidFile = (cfg) => join(cfg.stateDir, 'watchdog.pid')
 
 const readPid = (cfg) => Number(readJson(pidFile(cfg), {})?.pid || 0)
+const readWdPid = (cfg) => Number(readJson(wdPidFile(cfg), {})?.pid || 0)
+
+function ensureWatchdog(cfg) {
+  if (IS_MAC) return // macOS 由 launchd KeepAlive 托管
+  const old = readWdPid(cfg)
+  if (alive(old)) return
+  const child = spawn(process.execPath, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'watchdog'], {
+    detached: true, stdio: 'ignore', cwd: ROOT, windowsHide: true,
+  })
+  child.unref()
+}
 
 /**
  * 端口上是不是「本目录起的这一份代理」。
@@ -78,11 +91,13 @@ const waitGone = async (pids, ms = 3000) => {
   while (Date.now() < until && pids.some(alive)) await new Promise((r) => setTimeout(r, 100))
 }
 
-/** 停代理（供 stop / uninstall 共用）：pid 文件里的那份 + 本目录遗留的孤儿 */
+/** 停代理（供 stop / uninstall 共用）：pid 文件里的那份 + 本目录遗留的孤儿 + 看门狗 */
 export async function stopDivert(cfg) {
   const pid = readPid(cfg)
-  const all = [...new Set([pid, ...stragglers()])].filter(alive)
+  const wd = readWdPid(cfg)
+  const all = [...new Set([pid, wd, ...stragglers()])].filter(alive)
   rmSync(pidFile(cfg), { force: true })
+  rmSync(wdPidFile(cfg), { force: true })
   if (!all.length) return false
   await waitGone(all)
   return true
@@ -157,8 +172,49 @@ export async function run(cfg, { flags, opts, rest }) {
     atomicWrite(pidFile(cfg), JSON.stringify({ pid: child.pid, at: Date.now(), port }))
     await new Promise((r) => setTimeout(r, 700))
     const ok = (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok
+    if (ok && flags.watchdog) ensureWatchdog(cfg)
     log[ok ? 'ok' : 'error']('divert ' + (ok ? '已启动 :' + port : '启动后探活失败'))
     return ok ? EXIT.OK : EXIT.ACTION
+  }
+
+  if (sub === 'watchdog') {
+    const old = readWdPid(cfg)
+    if (old && old !== process.pid && alive(old)) {
+      log.info('watchdog 已在运行 pid=' + old)
+      return EXIT.OK
+    }
+    atomicWrite(wdPidFile(cfg), JSON.stringify({ pid: process.pid, at: Date.now() }))
+    const intervalMs = Math.max(5000, Number(opts.interval || 15000))
+    const logPath = join(cfg.logDir, 'watchdog.log')
+    try { mkdirSync(cfg.logDir, { recursive: true }) } catch {}
+    const wdLog = (m) => { try { appendFileSync(logPath, `${localStamp()} ${m}\n`) } catch {} }
+    wdLog('WATCHDOG start interval=' + intervalMs + 'ms')
+
+    const tick = async () => {
+      try {
+        const st = ideStatus(cfg)
+        if (!st.local) return // asar 已还原时不再拉起代理
+        const port = Number(cfg.divert?.port || 50100)
+        const up = listening(port).listening && (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok
+        if (up) return
+        wdLog(`WATCHDOG proxy down on :${port}, restarting...`)
+        const child = spawn(process.execPath, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'start'], {
+          detached: true, stdio: 'ignore', cwd: ROOT, windowsHide: true,
+        })
+        child.unref()
+      } catch (e) {
+        wdLog('WATCHDOG err: ' + (e?.message || e))
+      }
+    }
+    const timer = setInterval(tick, intervalMs)
+    for (const sig of ['SIGINT', 'SIGTERM']) {
+      process.on(sig, () => {
+        clearInterval(timer)
+        try { rmSync(wdPidFile(cfg), { force: true }) } catch {}
+        process.exit(0)
+      })
+    }
+    return new Promise(() => {})
   }
 
   if (sub === 'stop') {
@@ -178,6 +234,6 @@ export async function run(cfg, { flags, opts, rest }) {
     return l.listening ? EXIT.OK : EXIT.ACTION
   }
 
-  log.error('divert <start|stop|status|run>')
+  log.error('divert <start|stop|status|run|watchdog>')
   return EXIT.FATAL
 }

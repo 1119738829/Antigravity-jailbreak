@@ -11,8 +11,8 @@ export function run(cfg, { flags }) {
   const ident = hostIdentity(cfg)
   if (!ident.root) { log.error('宿主未找到'); return EXIT.FATAL }
 
-  const prof = loadProfile(cfg)
-  const out = { version: ident.version, profile: prof.ok ? prof.version : null, profileError: prof.error || null }
+  const prof = loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false })
+  const out = { version: ident.version, profile: prof.ok ? prof.version : null, adaptedFrom: prof.adaptedFrom || null, profileError: prof.error || null }
 
   if (existsSync(cfg.binaryPath)) {
     const buf = readFileSync(cfg.binaryPath)
@@ -46,7 +46,7 @@ export function run(cfg, { flags }) {
   if (flags.json) { console.log(JSON.stringify(out, null, 2)); return EXIT.OK }
 
   log.raw(`host        ${cfg.hostRoot}  version=${out.version}`)
-  log.raw(`profile     ${out.profile ? 'loaded ' + out.profile : 'MISSING (' + out.profileError + ')'}`)
+  log.raw(`profile     ${out.profile ? 'loaded ' + out.profile + (out.adaptedFrom ? ' (auto-adapted from ' + out.adaptedFrom + ')' : '') : 'MISSING (' + out.profileError + ')'}`)
   if (out.binary?.shape) {
     log.raw(`shape       ${out.binary.shape}  coverage=${(out.binary.coverage * 100).toFixed(1)}%`)
     log.raw(`锚点        覆盖=${out.binary.covered}/${out.binary.entries}  已被前趟吃掉=${out.binary.consumed}  漏=${out.binary.missed}`)
