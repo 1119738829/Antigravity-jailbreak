@@ -36,6 +36,18 @@ export function hostIdentity(cfg) {
   return out
 }
 
+function matchesExactBinary(binSpec, size, sha) {
+  if (!binSpec || size < 0 || !sha) return false
+  if (size === binSpec.size && sha === binSpec.sha256) return true
+  const plats = binSpec.platforms
+  if (plats && typeof plats === 'object') {
+    for (const p of Object.values(plats)) {
+      if (p && size === p.size && sha === p.sha256) return true
+    }
+  }
+  return false
+}
+
 /** 形状门。返回 { shape, problems } —— problems 非空即不能直接 install */
 export function shapeGate(cfg, profile, buf) {
   const marker = profile?.binary?.marker || OWN_MARKER_DEFAULT
@@ -59,7 +71,7 @@ export function shapeGate(cfg, profile, buf) {
   if (foreignStrict.length) shape = 'foreign-armor'
   else if (armored && pending === 0) shape = 'armored'
   else if (armored) shape = 'armored-residual'
-  else if (profile?.binary && size === profile.binary.size && sha === profile.binary.sha256) shape = 'exact'
+  else if (matchesExactBinary(profile?.binary, size, sha)) shape = 'exact'
   else if (total > 0 && pending / total >= 0.9) shape = 'near'
   else shape = 'foreign'
 

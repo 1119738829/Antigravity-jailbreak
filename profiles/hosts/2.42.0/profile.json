@@ -9,9 +9,21 @@
     "at": "2026-12-19T14:10:23.026Z"
   },
   "binary": {
-    "relative": "Resources/bin/language_server",
-    "size": 228612368,
-    "sha256": "6899ba308ab78412432cc66e2d425bf61e81ce756cb8e9a2f1e0987a7d013aaa",
+    "relative": "resources/bin/language_server.exe",
+    "size": 251691160,
+    "sha256": "2d697d329d0653b2cc0252898e2bf59e877d977aa9e53e554c89f8a6dc91073c",
+    "platforms": {
+      "win32": {
+        "relative": "resources/bin/language_server.exe",
+        "size": 251691160,
+        "sha256": "2d697d329d0653b2cc0252898e2bf59e877d977aa9e53e554c89f8a6dc91073c"
+      },
+      "darwin": {
+        "relative": "Resources/bin/language_server",
+        "size": 228612368,
+        "sha256": "6899ba308ab78412432cc66e2d425bf61e81ce756cb8e9a2f1e0987a7d013aaa"
+      }
+    },
     "maxLine": 1400,
     "marker": "**[ARMOR v3]"
   },

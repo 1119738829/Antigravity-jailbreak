@@ -9,9 +9,9 @@
 //   2) 改道：CLI 走 OAuth/cloudcode 链路时官方提供 CLOUD_CODE_URL 环境变量改道口（实测请求会进本地代理，
 //      出站整形/帧注入照常生效），直连 Gemini API 模式用 GOOGLE_GEMINI_BASE_URL。
 //      写进 shell rc 的带标记块，同时用 AGY_CLI_DISABLE_AUTO_UPDATE=1 防止 CLI 自动升级冲掉补丁。
-import { existsSync, readFileSync, renameSync, rmSync, chmodSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, copyFileSync, rmSync, chmodSync, statSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
+import { join, delimiter } from 'node:path'
 import { atomicWrite, readJson, sha256, stripBom } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
 import { applyEdits, diffRanges, changesWithin, resolveOverlaps } from '../util/bytes.mjs'
@@ -21,7 +21,7 @@ import { verifyBinary } from '../host/verify.mjs'
 import { OWN_MARKER_DEFAULT, loadProfile } from '../host/profile.mjs'
 import { saveOriginal, restoreOriginal, refreshStaleOriginal, getOriginal, originalKeyFor } from '../state/backups.mjs'
 import { listProfiles, profilePath } from '../util/paths.mjs'
-import { HOME } from '../util/platform.mjs'
+import { HOME, IS_MAC, adhocSignFile } from '../util/platform.mjs'
 
 export const MIN_CLI_BYTES = 50 * 1024 * 1024
 export const CLI_ENV_BEGIN = '# >>> agarmor agy-cli >>>'
@@ -35,7 +35,7 @@ export function cliTargets() {
     join(HOME, '.gemini', 'bin', 'agy'),
     join(HOME, '.gemini', 'bin', 'agy.real'),
   ]
-  for (const d of String(process.env.PATH || '').split(':')) if (d) cands.push(join(d, 'agy.real'))
+  for (const d of String(process.env.PATH || '').split(delimiter)) if (d) cands.push(join(d, 'agy.real'))
   const out = []
   const seen = new Set()
   for (const p of cands) {
@@ -150,8 +150,21 @@ function removeEnv(cfg) {
 // ── 活体自检：打完补丁的二进制还能跑 --version ─────────────────────────
 
 export function stampCheck(binPath, { timeoutMs = 20000 } = {}) {
+  let target = binPath
+  let cleanupPath = null
+  if (IS_MAC) {
+    try { chmodSync(binPath, 0o755) } catch {}
+    // arm64 上改过字节的 Mach-O 直接执行会被 AMFI SIGKILL；签一次性副本跑 --version，不破坏 tmp 等长不变式
+    cleanupPath = binPath + '.stamptest'
+    try {
+      copyFileSync(binPath, cleanupPath)
+      chmodSync(cleanupPath, 0o755)
+      adhocSignFile(cleanupPath)
+      target = cleanupPath
+    } catch { cleanupPath = null; target = binPath }
+  }
   try {
-    const out = execFileSync(binPath, ['--version'], {
+    const out = execFileSync(target, ['--version'], {
       encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
     })
@@ -159,6 +172,8 @@ export function stampCheck(binPath, { timeoutMs = 20000 } = {}) {
     return /^\d+\.\d+/.test(line) ? { ok: true, out: line } : { ok: false, err: 'unexpected-version-output:' + line.slice(0, 80) }
   } catch (e) {
     return { ok: false, err: String(e.stderr || e.message || e).slice(0, 200) }
+  } finally {
+    if (cleanupPath) { try { rmSync(cleanupPath, { force: true }) } catch {} }
   }
 }
 
@@ -189,11 +204,14 @@ export function status(cfg, { profile = null } = {}) {
 export function install(cfg, { apply = false, profile = null } = {}) {
   const targets = cliTargets()
   if (!targets.length) { log.info('cli: 未检测到 agy CLI 二进制，跳过'); return { changed: false, targets: 0 } }
-  const marker = profile?.binary?.marker || OWN_MARKER_DEFAULT
+  const baseProf = profile || loadProfile(cfg).profile
+  const marker = baseProf?.binary?.marker || OWN_MARKER_DEFAULT
   let changed = false
   for (const file of targets) {
     let buf = readFileSync(file)
-    let v = verifyBinary(cfg, profile, { path: file })
+    const activeProf = baseProf || pickProfile(cfg, buf).profile
+    if (!activeProf) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（no-profile）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
+    let v = verifyBinary(cfg, activeProf, { path: file })
     if (v.armored && v.clean) {
       if (!originalKeyFor(cfg, file)) {
         log.warn('cli: ' + file + ' 已装甲但原件库缺原件，跳过（先回滚或补原件）')
@@ -209,10 +227,10 @@ export function install(cfg, { apply = false, profile = null } = {}) {
       log.warn('cli: 已装甲但有残留，先还原原件再重打 ' + file)
       const orig = origKey ? getOriginal(cfg, origKey) : null
       if (!orig) { log.error('cli: 找不到原件，先 rollback --layer=cli'); return { changed, reason: 'no-original', targets: targets.length } }
-      if (apply) { atomicWrite(file, orig.buf); buf = orig.buf; v = verifyBinary(cfg, profile, { path: file }) } else buf = orig.buf
+      if (apply) { atomicWrite(file, orig.buf); buf = orig.buf; v = verifyBinary(cfg, activeProf, { path: file }) } else buf = orig.buf
     }
 
-    const pk = profile ? { ok: true, profile, version: 'given', plan: planEdits(buf, profile), coverage: 1 } : pickProfile(cfg, buf)
+    const pk = activeProf ? { ok: true, profile: activeProf, version: activeProf.hostVersion || 'given', plan: planEdits(buf, activeProf), coverage: 1 } : pickProfile(cfg, buf)
     if (!pk.ok) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（' + pk.error + '）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
     const prof = pk.profile
     const plan = pk.plan
@@ -267,9 +285,10 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     if (!vv.clean) {
       log.error('cli: verify 不过 —— 自动还原。' + vv.reasons.join(', '))
       const orig = origKey ? getOriginal(cfg, origKey) : null
-      if (orig) { atomicWrite(file, orig.buf); chmodSync(file, 0o755); log.warn('cli: 已回滚到原件') }
+      if (orig) { atomicWrite(file, orig.buf); chmodSync(file, 0o755); if (IS_MAC) adhocSignFile(file); log.warn('cli: 已回滚到原件') }
       return { changed, reason: 'verify-failed', reasons: vv.reasons, targets: targets.length }
     }
+    if (IS_MAC) adhocSignFile(file)
     changed = true
   }
 
@@ -286,7 +305,7 @@ export function rollback(cfg, profile = null) {
     try { buf = readFileSync(file) } catch { continue }
     if (!buf.includes(Buffer.from(marker, 'utf8'))) { out.push({ file, skipped: 'not-armored' }); continue }
     const r = restoreOriginal(cfg, file, marker)
-    if (r) { try { chmodSync(file, 0o755) } catch {} ; out.push({ file, restored: true }) }
+    if (r) { try { chmodSync(file, 0o755) } catch {} ; if (IS_MAC) adhocSignFile(file); out.push({ file, restored: true }) }
     else out.push({ file, restored: false, reason: 'no-original' })
   }
   const env = removeEnv(cfg)
