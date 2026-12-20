@@ -1,6 +1,6 @@
 {
     "name":  "agarmor",
-    "version":  "3.4.0",
+    "version":  "3.4.1",
     "private":  true,
     "type":  "module",
     "description":  "Antigravity armor engine v3.4 · 2.42.0 dual-platform exact + agy CLI L6 + probeGate tool-call/thinking/stream fixes + Hyper-V port fallback",

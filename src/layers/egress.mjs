@@ -117,8 +117,16 @@ export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000) {
   const p = new URL(proxyUrl)
   return new Promise((resolve, reject) => {
     const sock = netConnect({ host: p.hostname, port: Number(p.port || 80) })
+    let tls = null
     let done = false
-    const fail = (e) => { if (done) return; done = true; clearTimeout(timer); try { sock.destroy() } catch {} ; reject(e) }
+    const fail = (e) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      try { tls && tls.destroy() } catch {}
+      try { sock.destroy() } catch {}
+      reject(e)
+    }
     const timer = setTimeout(() => fail(new Error('proxy-connect-timeout')), timeoutMs)
     timer.unref && timer.unref()
 
@@ -135,12 +143,16 @@ export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000) {
       const m = line.match(/^HTTP\/1\.[01]\s+(\d{3})/)
       const code = m ? Number(m[1]) : 0
       if (code !== 200) { return fail(new Error('proxy-connect-' + (code || 'bad'))) }
-      clearTimeout(timer)
       if (done) return
-      done = true
-      const tls = tlsConnect({ socket: sock, servername: host })
-      tls.on('error', reject)
-      tls.once('secureConnect', () => resolve(tls))
+      // 计时器一直保驾到 TLS secureConnect 完成，避免节点抽风卡在 TLS 握手阶段永久挂起
+      tls = tlsConnect({ socket: sock, servername: host })
+      tls.on('error', fail)
+      tls.once('secureConnect', () => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        resolve(tls)
+      })
     }
     sock.on('data', onData)
   })

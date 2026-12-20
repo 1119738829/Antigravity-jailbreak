@@ -97,6 +97,9 @@ export async function run(cfg, { flags, opts, rest }) {
   const sub = rest[0] || 'status'
 
   if (sub === 'run') {
+    // 常驻代理防闪退兜底：单次网络异常/流关闭绝不把整个本地代理进程带崩
+    process.on('uncaughtException', (e) => { try { log.error('divert uncaughtException: ' + (e?.stack || e)) } catch {} })
+    process.on('unhandledRejection', (e) => { try { log.error('divert unhandledRejection: ' + (e?.stack || e)) } catch {} })
     startDivert(cfg, { mode: opts.mode || cfg.divert.mode, port: Number(opts.port || cfg.divert.port) })
     return new Promise(() => {}) // 常驻
   }

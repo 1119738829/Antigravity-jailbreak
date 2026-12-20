@@ -12,7 +12,7 @@
 // 判定用整段缓冲而不是边流边判：实现简单、判定完备，代价是首字延迟。
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { createWriteStream, mkdirSync, writeFileSync } from 'node:fs'
+import { createWriteStream, mkdirSync, writeFileSync, statSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { URL } from 'node:url'
 import { log, localStamp } from '../util/log.mjs'
@@ -131,7 +131,21 @@ export async function pipeForward(urlStr, method, headers, body, res, { timeoutM
   return new Promise((resolve, reject) => {
     const mod = u.protocol === 'https:' ? httpsRequest : httpRequest
     let settled = false
-    const done = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); fn(v) }
+    let upstream = null
+    const onClientClose = () => {
+      if (settled || res.writableEnded) return
+      try { upstream && upstream.destroy() } catch {}
+      try { req.destroy() } catch {}
+      try { socket && socket.destroy() } catch {}
+      done(resolve, { aborted: true })
+    }
+    const done = (fn, v) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try { typeof res.removeListener === 'function' && res.removeListener('close', onClientClose) } catch {}
+      fn(v)
+    }
     const timer = setTimeout(() => {
       try { req.destroy(new Error('attempt-timeout ' + timeoutMs + 'ms')) } catch {}
       done(reject, new Error('attempt-timeout'))
@@ -144,11 +158,16 @@ export async function pipeForward(urlStr, method, headers, body, res, { timeoutM
     }
     if (socket) opts.createConnection = () => socket
     const req = mod(opts, (up) => {
+      upstream = up
+      // 上游已返回响应头开始推流：撤掉总时长与短 socket 超时，避免长输出中途被硬切
+      clearTimeout(timer)
+      try { req.setTimeout(0) } catch {}
       if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
-      up.pipe(res)
+      safePipe(up, res)
       up.on('end', () => done(resolve, { status: up.statusCode }))
       up.on('error', (e) => { done(reject, e); try { res.destroy() } catch {} })
     })
+    if (typeof res.once === 'function') res.once('close', onClientClose)
     req.on('error', (e) => { done(reject, e); try { res.destroy() } catch {} })
     req.on('timeout', () => { try { req.destroy(new Error('socket-idle-timeout')) } catch {} ; done(reject, new Error('socket-idle-timeout')) })
     if (body) req.write(body)
@@ -194,15 +213,29 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
     const mod = u.protocol === 'https:' ? httpsRequest : httpRequest
     let settled = false
     let upstream = null
+    const onClientClose = () => {
+      if (settled || res.writableEnded) return
+      try { upstream && upstream.destroy() } catch {}
+      try { req.destroy() } catch {}
+      try { socket && socket.destroy() } catch {}
+      finish(resolve, { ok: true, aborted: true })
+    }
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
+      try { typeof res.removeListener === 'function' && res.removeListener('close', onClientClose) } catch {}
       try { upstream && upstream.destroy(new Error('attempt-timeout')) } catch {}
       reject(new Error('attempt-timeout'))
     }, timeoutMs)
     timer.unref && timer.unref()
 
-    const finish = (fn, v) => { if (settled) return; settled = true; clearTimeout(timer); fn(v) }
+    const finish = (fn, v) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try { typeof res.removeListener === 'function' && res.removeListener('close', onClientClose) } catch {}
+      fn(v)
+    }
 
     const opts = {
       host: u.hostname, port: u.port || undefined, path: u.pathname + (u.search || ''), method, timeout: timeoutMs,
@@ -297,6 +330,7 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
       })
       up.on('error', (e) => { finish(reject, e) })
     })
+    if (typeof res.once === 'function') res.once('close', onClientClose)
     req.on('error', (e) => finish(reject, e))
     req.on('timeout', () => { try { req.destroy(new Error('socket-idle-timeout')) } catch {} ; finish(reject, new Error('socket-idle-timeout')) })
     if (body) req.write(body)
@@ -486,7 +520,10 @@ export function createDivertServer(cfg, opts = {}) {
   const attemptTimeoutMs = opts.attemptTimeoutMs ?? cfg.divert?.attemptTimeoutMs ?? 90000
   mkdirSync(cfg.logDir, { recursive: true })
   const logFile = opts.logFile || join(cfg.logDir, 'divert.log')
+  // 日志超过 5MB 时启动轮转，避免常驻长期运行撑大磁盘
+  try { if (statSync(logFile).size > 5 * 1024 * 1024) renameSync(logFile, logFile + '.old') } catch {}
   const out = createWriteStream(logFile, { flags: 'a' })
+  out.on('error', () => {})
   const say = (...a) => {
     const line = localStamp() + ' ' + a.join(' ')
     out.write(line + '\n')
@@ -506,16 +543,37 @@ export function createDivertServer(cfg, opts = {}) {
 
   say('START mode=' + mode + ' upstream=' + cfg.divert.upstream + ' apiUpstream=' + cfg.divert.apiUpstream + (sources.length ? ' stripSources=' + sources.length : ''))
 
-  const egress = resolveEgress(cfg)
-  say('EGRESS ' + describeEgress(egress))
-  if (egress.kind === 'direct') say('EGRESS-WARN 直连：系统代理关着且没配 divert.proxy 时，账号类请求可能超时')
-  const risk = egressRisk(egress)
+  // 动态出口探测（5s TTL 缓存）：开机自启早于梯子、或中途开关系统代理/切 TUN/改端口时自动热切换，不再死锁 502
+  let egressCache = resolveEgress(cfg)
+  let egressAt = Date.now()
+  let lastEgressDesc = describeEgress(egressCache)
+  say('EGRESS ' + lastEgressDesc)
+  if (egressCache.kind === 'direct') say('EGRESS-WARN 直连：系统代理关着且没配 divert.proxy 时，账号类请求可能超时')
+  const risk = egressRisk(egressCache)
   if (risk) say('EGRESS-WARN ' + risk)
 
+  const getEgress = () => {
+    const now = Date.now()
+    if (now - egressAt < 5000) return egressCache
+    egressAt = now
+    const next = resolveEgress(cfg)
+    const desc = describeEgress(next)
+    if (desc !== lastEgressDesc) {
+      say(`EGRESS-CHANGE ${lastEgressDesc} -> ${desc}`)
+      lastEgressDesc = desc
+    }
+    egressCache = next
+    return egressCache
+  }
+  const invalidateEgress = () => { egressAt = 0 }
+
   const server = createServer(async (req, res) => {
+    res.on('error', () => {})
+    try {
     const cls = classify(req.url, cfg)
     if (cls.kind === 'alive') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end('ok') }
     const body = await readBody(req)
+    const egress = getEgress()
     const headers = {}
     for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) headers[k] = v
 
@@ -596,6 +654,7 @@ export function createDivertServer(cfg, opts = {}) {
         say('INJECT-STREAM ' + req.url.slice(0, 50))
         return
       } catch (e) {
+        invalidateEgress()
         say('UPSTREAM-ERROR ' + e.message)
         return upstreamDown(res, e)
       }
@@ -609,6 +668,7 @@ export function createDivertServer(cfg, opts = {}) {
         res.writeHead(r.status, respHeaders(r.headers))
         return writeFrames(res, r.body)
       } catch (e) {
+        invalidateEgress()
         say('UPSTREAM-ERROR ' + e.message)
         return upstreamDown(res, e)
       }
@@ -678,6 +738,10 @@ export function createDivertServer(cfg, opts = {}) {
       return writeFrames(res, last.body)
     }
     res.writeHead(502); return res.end('upstream: no attempt produced a response')
+    } catch (e) {
+      say('REQ-ERROR ' + (e?.message || e))
+      try { if (!res.writableEnded) res.destroy() } catch {}
+    }
   })
   server.on('clientError', (_e, sock) => { try { sock.destroy() } catch {} })
   // 关服务要顺手断开 keep-alive 连接，否则 close 会一直等（测试与重启都会卡）

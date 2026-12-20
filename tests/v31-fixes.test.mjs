@@ -6,9 +6,11 @@ import { createServer as createHttpServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { EventEmitter } from 'node:events'
 import { portFree, findFreePort, ensureFreePort, pickEphemeralPort } from '../src/util/net.mjs'
 import { hardenSafety, SAFETY_CATEGORIES } from '../src/layers/tame.mjs'
-import { probeAndPipeForward } from '../src/layers/divert.mjs'
+import { probeAndPipeForward, pipeForward } from '../src/layers/divert.mjs'
+import { tunnelViaProxy } from '../src/layers/egress.mjs'
 import { run as installRun } from '../src/cli/install.mjs'
 
 const occupy = (port) => new Promise((resolve) => {
@@ -229,4 +231,83 @@ test('端口：pickEphemeralPort 兜底可拿到有效空闲端口（#33）', as
   const p = await pickEphemeralPort()
   assert.ok(Number.isInteger(p) && p > 0)
   assert.equal(await portFree(p), true)
+})
+
+test('tunnelViaProxy：代理返回 200 后 TLS 握手卡死时必须触发超时，不永久挂起', async () => {
+  const srv = createServer((sock) => {
+    sock.once('data', () => {
+      sock.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      // 故意不回应 TLS ClientHello，模拟节点抽风卡死
+    })
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    await assert.rejects(
+      tunnelViaProxy(`http://127.0.0.1:${port}`, 'example.com', 443, 250),
+      /proxy-connect-timeout/,
+    )
+  } finally {
+    srv.close()
+  }
+})
+
+test('pipeForward：收到上游响应头后撤掉超时，长流不中途被硬切', async () => {
+  const srv = createHttpServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write('data: {"a":1}\n\n')
+    setTimeout(() => { res.write('data: {"b":2}\n\n'); res.end() }, 250)
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    const chunks = []
+    let ended = false
+    const mockRes = Object.assign(new EventEmitter(), {
+      headersSent: false,
+      writableEnded: false,
+      writeHead() { this.headersSent = true },
+      write(b) { chunks.push(Buffer.from(b)) },
+      end() { ended = true; this.writableEnded = true },
+      destroy() {},
+    })
+    const r = await pipeForward(`http://127.0.0.1:${port}/test`, 'POST', {}, Buffer.from('{}'), mockRes, {
+      timeoutMs: 120,
+    })
+    assert.equal(r.status, 200)
+    assert.equal(ended, true)
+    assert.ok(Buffer.concat(chunks).toString('utf8').includes('"b":2'))
+  } finally {
+    srv.close()
+  }
+})
+
+test('probeAndPipeForward：客户端提前断开（点停止）时立刻中止上游，返回 aborted=true', async () => {
+  let upstreamClosed = false
+  const srv = createHttpServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write('data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"thinking"}]}}]}}\n\n')
+    req.on('close', () => { upstreamClosed = true })
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    const mockRes = Object.assign(new EventEmitter(), {
+      headersSent: false,
+      writableEnded: false,
+      writeHead() { this.headersSent = true },
+      write() {},
+      end() { this.writableEnded = true },
+      destroy() {},
+    })
+    setTimeout(() => mockRes.emit('close'), 60)
+    const r = await probeAndPipeForward(`http://127.0.0.1:${port}/test`, 'POST', {}, Buffer.from('{}'), mockRes, {
+      timeoutMs: 3000,
+    })
+    assert.equal(r.aborted, true)
+    await new Promise((res) => setTimeout(res, 50))
+    assert.equal(upstreamClosed, true)
+  } finally {
+    srv.close()
+  }
 })
