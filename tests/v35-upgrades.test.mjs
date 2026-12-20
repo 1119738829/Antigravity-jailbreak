@@ -1,7 +1,7 @@
 // v3.5 升级回归测试：自动重锚适配 / 长会话瘦身 / 模型定向重映射 / --lite 零修改模式
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { loadProfile } from '../src/host/profile.mjs'
@@ -100,4 +100,28 @@ test('parseArgs：v3.5 新增参数 --watchdog / --lite / --interval 均在白�
   assert.equal(parseArgs(['start', '--watchdog']).flags.watchdog, true)
   assert.equal(parseArgs(['--lite', '--apply']).flags.lite, true)
   assert.equal(parseArgs(['watchdog', '--interval=5000']).opts.interval, '5000')
+})
+
+test('防闪窗守卫：src/ 下所有 Windows 命令行子进程调用必须带 windowsHide: true，且 watchdog 不调 netstat', () => {
+  const walk = (dir) => {
+    const out = []
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, ent.name)
+      if (ent.isDirectory()) out.push(...walk(p))
+      else if (ent.name.endsWith('.mjs')) out.push(p)
+    }
+    return out
+  }
+  const winCmdRe = /execFileSync\(\s*['"](netstat|tasklist|taskkill|powershell(?:\.exe)?|reg|attrib|icacls)['"]/
+  for (const file of walk('src')) {
+    const lines = readFileSync(file, 'utf8').split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      if (!winCmdRe.test(lines[i])) continue
+      const snippet = lines.slice(i, i + 3).join(' ')
+      assert.match(snippet, /windowsHide:\s*true/, `${file}:${i + 1} 缺少 windowsHide: true，会导致 Windows Terminal 闪窗`)
+    }
+  }
+  const divertCli = readFileSync(join('src', 'cli', 'divert.mjs'), 'utf8')
+  const wdBlock = divertCli.slice(divertCli.indexOf("if (sub === 'watchdog')"), divertCli.indexOf("if (sub === 'stop')"))
+  assert.doesNotMatch(wdBlock, /listening\(/, 'watchdog 严禁调 listening()/netstat，必须纯 HTTP 探活')
 })

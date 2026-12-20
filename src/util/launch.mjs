@@ -20,7 +20,7 @@ export function launchApp(exePath, extraArgs = []) {
     '-NoProfile', '-NonInteractive', '-Command',
     `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${line}' }; $r.ProcessId`,
   ]
-  const out = execFileSync('powershell.exe', args, { encoding: 'utf8', timeout: 30000 }).trim()
+  const out = execFileSync('powershell.exe', args, { encoding: 'utf8', timeout: 30000, windowsHide: true }).trim()
   return { pid: Number(out) || null }
 }
 
@@ -32,7 +32,7 @@ export function isRunning(name = 'Antigravity.exe') {
     } catch { return false }
   }
   try {
-    const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${name}`, '/NH'], { encoding: 'utf8' })
+    const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${name}`, '/NH'], { encoding: 'utf8', windowsHide: true })
     return /\.exe/i.test(out) && !/no tasks/i.test(out)
   } catch { return false }
 }
@@ -42,7 +42,7 @@ export function killApp(names = ['Antigravity.exe', 'language_server.exe']) {
     if (IS_MAC) {
       try { execFileSync('pkill', ['-x', shortName(n)], { stdio: 'ignore' }) } catch {}
     } else {
-      try { execFileSync('taskkill', ['/IM', n, '/F'], { stdio: 'ignore' }) } catch {}
+      try { execFileSync('taskkill', ['/IM', n, '/F'], { stdio: 'ignore', windowsHide: true }) } catch {}
     }
   }
 }

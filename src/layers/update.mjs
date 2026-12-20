@@ -50,7 +50,7 @@ function setReadonly(p, ro) {
   try {
     const fs = require_fs()
     // Windows: 用一遍属性切换（node 没有 chmod 只读语义，只能靠 attrib）
-    fs.execFileSync('attrib', [ro ? '+R' : '-R', p], { stdio: 'ignore' })
+    fs.execFileSync('attrib', [ro ? '+R' : '-R', p], { stdio: 'ignore', windowsHide: true })
     return true
   } catch { return false }
 }
@@ -139,8 +139,8 @@ function denyWrite(file, { apply = false } = {}) {
   const user = process.env.USERNAME || ''
   if (!apply) { log.info('update: 待加 ACL 拒写 ' + file); return }
   try {
-    execFileSync('icacls', [file, '/deny', user + ':(WD)'], { stdio: 'ignore' })
-    execFileSync('icacls', [file, '/deny', user + ':(AD)'], { stdio: 'ignore' })
+    execFileSync('icacls', [file, '/deny', user + ':(WD)'], { stdio: 'ignore', windowsHide: true })
+    execFileSync('icacls', [file, '/deny', user + ':(AD)'], { stdio: 'ignore', windowsHide: true })
     log.ok('update: 已加 ACL 拒写（' + user + '，仅写/追加）')
   } catch (e) { log.warn('update: ACL 拒写失败（多半非管理员）' + e.message) }
 }
@@ -148,7 +148,7 @@ function denyWrite(file, { apply = false } = {}) {
 function allowWrite(file) {
   if (!IS_WIN) return
   const user = process.env.USERNAME || ''
-  try { execFileSync('icacls', [file, '/remove:d', user], { stdio: 'ignore' }); log.ok('update: 已摘 ACL 拒写') } catch { /* 本来就没有 */ }
+  try { execFileSync('icacls', [file, '/remove:d', user], { stdio: 'ignore', windowsHide: true }); log.ok('update: 已摘 ACL 拒写') } catch { /* 本来就没有 */ }
 }
 
 export function unfreeze(cfg, { apply = false } = {}) {

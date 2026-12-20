@@ -38,7 +38,7 @@ function fromRunningProcess() {
       "$ErrorActionPreference='SilentlyContinue'",
       "Get-Process -Name Antigravity | Where-Object { $_.Path } | Select-Object -First 1 -ExpandProperty Path",
     ].join('; ')
-    const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 15000 }).trim()
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 15000, windowsHide: true }).trim()
     if (!out) return null
     let dir = join(out, '..')
     for (let i = 0; i < 4; i++) {
@@ -75,7 +75,7 @@ function fromRegistry() {
         "$ErrorActionPreference='SilentlyContinue'",
         `Get-ItemProperty '${rk}' | Where-Object { $_.DisplayName -like '*Antigravity*' } | ForEach-Object { $_.InstallLocation; $_.DisplayIcon }`,
       ].join('; ')
-      const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 20000 })
+      const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { encoding: 'utf8', timeout: 20000, windowsHide: true })
       for (const line of out.split(/\r?\n/)) {
         let c = line.trim().replace(/^"(.*)"$/, '$1').split(',')[0]
         if (!c) continue

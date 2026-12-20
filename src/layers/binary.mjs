@@ -51,7 +51,7 @@ export function stampCheck(exePath, { timeoutMs = 15000 } = {}) {
     }
   }
   try {
-    const out = execFileSync(target, ['--stamp'], { timeout: timeoutMs, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+    const out = execFileSync(target, ['--stamp'], { timeout: timeoutMs, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
     return { ok: true, out: String(out).trim().split('\n')[0] || 'ok' }
   } catch (e) {
     return { ok: false, err: (e.stderr || e.message || '').toString().slice(0, 200) }
@@ -96,12 +96,12 @@ function killHostTree() {
     return
   }
   for (const n of ['Antigravity.exe', 'language_server.exe']) {
-    try { execFileSync('taskkill', ['/F', '/T', '/IM', n], { stdio: 'ignore', timeout: 15000 }) } catch { /* 没这个进程 */ }
+    try { execFileSync('taskkill', ['/F', '/T', '/IM', n], { stdio: 'ignore', timeout: 15000, windowsHide: true }) } catch { /* 没这个进程 */ }
   }
 }
 
 function sleepSync(ms) {
-  try { execFileSync(process.execPath, ['-e', `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,${ms})`], { stdio: 'ignore' }) } catch { /* 尽力 */ }
+  try { execFileSync(process.execPath, ['-e', `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,${ms})`], { stdio: 'ignore', windowsHide: true }) } catch { /* 尽力 */ }
 }
 
 export function install(cfg, { apply = false, profile, force = false } = {}) {

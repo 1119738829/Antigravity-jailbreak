@@ -1,6 +1,6 @@
 {
     "name":  "agarmor",
-    "version":  "3.5.0",
+    "version":  "3.5.1",
     "private":  true,
     "type":  "module",
     "description":  "Antigravity armor engine v3.5 · auto-reanchor host upgrades + proxy watchdog + long-session trim + model routing + --lite mode",

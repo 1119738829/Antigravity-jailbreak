@@ -167,7 +167,7 @@ export async function run(cfg, { flags, opts, rest }) {
     }
     const args = [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'run', '--port=' + port]
     if (opts.mode) args.push('--mode=' + opts.mode)
-    const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', cwd: ROOT })
+    const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', cwd: ROOT, windowsHide: true })
     child.unref()
     atomicWrite(pidFile(cfg), JSON.stringify({ pid: child.pid, at: Date.now(), port }))
     await new Promise((r) => setTimeout(r, 700))
@@ -195,7 +195,8 @@ export async function run(cfg, { flags, opts, rest }) {
         const st = ideStatus(cfg)
         if (!st.local) return // asar 已还原时不再拉起代理
         const port = Number(cfg.divert?.port || 50100)
-        const up = listening(port).listening && (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok
+        // 纯 HTTP 探活：零子进程、零 netstat、彻底杜绝 Windows Terminal 每 15 秒闪窗
+        const up = (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok
         if (up) return
         wdLog(`WATCHDOG proxy down on :${port}, restarting...`)
         const child = spawn(process.execPath, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'start'], {
