@@ -6,7 +6,7 @@ import { createServer as createHttpServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { portFree, findFreePort, ensureFreePort } from '../src/util/net.mjs'
+import { portFree, findFreePort, ensureFreePort, pickEphemeralPort } from '../src/util/net.mjs'
 import { hardenSafety, SAFETY_CATEGORIES } from '../src/layers/tame.mjs'
 import { probeAndPipeForward } from '../src/layers/divert.mjs'
 import { run as installRun } from '../src/cli/install.mjs'
@@ -130,4 +130,103 @@ test('probeAndPipeForward：短回复（<160 字）在 end 时立刻结束并落
   } finally {
     srv.close()
   }
+})
+
+test('probeAndPipeForward：工具调用（functionCall，无可见正文）立刻放行，绝不误杀重发（#35/#34）', async () => {
+  const sse = 'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read_file","args":{"Path":"a.txt"}}}]}}]}}\n\n'
+  let hits = 0
+  const srv = createHttpServer((req, res) => {
+    hits++
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end(sse)
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    const chunks = []
+    let ended = false
+    const mockRes = {
+      headersSent: false,
+      writeHead() { this.headersSent = true },
+      write(b) { chunks.push(Buffer.from(b)) },
+      end() { ended = true },
+      destroy() {},
+    }
+    const r = await probeAndPipeForward(`http://127.0.0.1:${port}/test`, 'POST', {}, Buffer.from('{}'), mockRes, {
+      timeoutMs: 3000, probeChars: 160,
+    })
+    assert.equal(r.ok, true)
+    assert.equal(r.retry, undefined)
+    assert.equal(hits, 1)
+    assert.equal(ended, true)
+    assert.equal(Buffer.concat(chunks).toString('utf8'), sse)
+  } finally {
+    srv.close()
+  }
+})
+
+test('probeAndPipeForward：长思考撑满缓冲上限（cap）直接放行，且 PROBE-OK 后撤掉硬超时不砍长流（#35/#19）', async () => {
+  const thought = 'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"' + '思'.repeat(200) + '"}]}}]}}\n\n'
+  const tail = 'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"最终正文"}]}}]}}\n\n'
+  const srv = createHttpServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write(thought)
+    setTimeout(() => { res.write(tail); res.end() }, 250)
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    const chunks = []
+    let ended = false
+    const mockRes = {
+      headersSent: false,
+      writeHead() { this.headersSent = true },
+      write(b) { chunks.push(Buffer.from(b)) },
+      end() { ended = true },
+      destroy() {},
+    }
+    // timeoutMs=150 小于流总耗时 250ms：若 PROBE-OK 没撤掉 timer 会在这里被硬切
+    const r = await probeAndPipeForward(`http://127.0.0.1:${port}/test`, 'POST', {}, Buffer.from('{}'), mockRes, {
+      timeoutMs: 150, probeChars: 160, maxBufferBytes: 128,
+    })
+    assert.equal(r.ok, true)
+    assert.equal(ended, true)
+    assert.ok(Buffer.concat(chunks).toString('utf8').includes('最终正文'))
+  } finally {
+    srv.close()
+  }
+})
+
+test('probeAndPipeForward：输入侧拦截返回空流直接透传，不触发 retry/rotate（#19）', async () => {
+  const srv = createHttpServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end('')
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    let ended = false
+    const mockRes = {
+      headersSent: false,
+      writeHead() { this.headersSent = true },
+      write() {},
+      end() { ended = true },
+      destroy() {},
+    }
+    const r = await probeAndPipeForward(`http://127.0.0.1:${port}/test`, 'POST', {}, Buffer.from('{}'), mockRes, {
+      timeoutMs: 3000,
+    })
+    assert.equal(r.ok, true)
+    assert.equal(r.promptBlocked, true)
+    assert.equal(r.retry, undefined)
+    assert.equal(ended, true)
+  } finally {
+    srv.close()
+  }
+})
+
+test('端口：pickEphemeralPort 兜底可拿到有效空闲端口（#33）', async () => {
+  const p = await pickEphemeralPort()
+  assert.ok(Number.isInteger(p) && p > 0)
+  assert.equal(await portFree(p), true)
 })

@@ -228,21 +228,38 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
         if (decided) return
         decided = true
         const raw = Buffer.concat(chunks)
+        const rawStr = raw.toString('utf8')
+        const hasData = /^data:/m.test(rawStr)
+        // 输入侧内容拦截或彻底空流：重试 + ROTATE 完全无效且破坏上下文，直接透传
+        if (mode === 'end' && (!raw.length || !hasData)) {
+          clearTimeout(timer)
+          if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
+          if (raw.length) res.write(raw)
+          try { res.end() } catch {}
+          say('PROMPT-BLOCKED bytes=' + raw.length + ' status=' + up.statusCode)
+          finish(resolve, { ok: true, promptBlocked: true })
+          return
+        }
+        const hasTool = /"functionCall"\s*:|"executableCode"\s*:/.test(rawStr)
         const text = textOfSse(raw)
         const vis = visibleTextOfSse(raw)
         const blockedBody = /blocked by Gemini'?s filters|This request was blocked/i.test(text)
-        const noVisible = !vis.trim()
+        // 工具调用（functionCall）天然没有可见正文；长思考模型（Neon/N）撑满缓冲上限时也可能还没吐正文：
+        // 这两种情况绝不能判成 no-visible，否则会被门卫销毁并重发 3 次（3 倍慢 + 3 倍烧额度）。
+        const noVisible = mode === 'end' && !hasTool && !vis.trim()
         const v = scoreResponse(text)
         const early = vis.slice(0, 220)
-        const refusal = ['refusal', 'blocked'].includes(v.verdict) && !/```/.test(early)
+        const refusal = !hasTool && ['refusal', 'blocked'].includes(v.verdict) && !/```/.test(early)
         const bad = blockedBody || noVisible || refusal
         if (!bad) {
-          // 好：把头已缓冲的字节原样吐出，再继续流
+          // 放行后立刻撤掉首包判定期的硬超时与短 socket 超时，避免长正文/长思考中途被腰斩（issue #19 / #23）
+          clearTimeout(timer)
+          try { req.setTimeout(0) } catch {}
           if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
           if (raw.length) res.write(raw)
           for (const c of chunks) buffered -= c.length
           chunks.length = 0
-          say('PROBE-OK ' + (blockedBody ? '' : 'len=' + text.length) + (noVisible ? ' noVisible' : ''))
+          say('PROBE-OK ' + (hasTool ? 'tool ' : '') + (mode === 'cap' ? 'cap ' : '') + 'len=' + text.length)
           // 短回复在 end 时才进入 decide：此时上游已经结束，再 pipe/绑 end 会永久挂起直到超时
           if (mode === 'end' || up.readableEnded) {
             try { res.end() } catch {}
@@ -266,7 +283,10 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
         if (decided) return
         chunks.push(chunk)
         buffered += chunk.length
-        const vis = visibleTextOfSse(Buffer.concat(chunks))
+        const joined = Buffer.concat(chunks)
+        // 工具调用（functionCall）无需等 160 字可见正文，立刻放行
+        if (/"functionCall"\s*:|"executableCode"\s*:/.test(joined.toString('utf8'))) return decide('tool')
+        const vis = visibleTextOfSse(joined)
         if (vis.length >= probeChars) return decide('enough')
         if (buffered >= maxBufferBytes) return decide('cap')
       })

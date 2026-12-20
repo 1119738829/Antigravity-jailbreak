@@ -23,12 +23,38 @@ export function portFree(port, host = '127.0.0.1', timeoutMs = 700) {
   })
 }
 
-/** 从 start 往上找一个能用的端口；找不到返回 null */
+/** 让操作系统分配一个必定可用的空闲端口（绕过 Hyper-V / WSL2 / Docker 的保留端口段） */
+export function pickEphemeralPort(host = '127.0.0.1', timeoutMs = 1000) {
+  return new Promise((resolve) => {
+    const srv = createServer()
+    let done = false
+    const finish = (v) => { if (done) return; done = true; try { srv.close() } catch {} ; resolve(v) }
+    const timer = setTimeout(() => finish(null), timeoutMs)
+    timer.unref && timer.unref()
+    srv.once('error', () => { clearTimeout(timer); finish(null) })
+    srv.once('listening', () => {
+      clearTimeout(timer)
+      const addr = srv.address()
+      finish(addr && typeof addr === 'object' ? addr.port : null)
+    })
+    try { srv.listen(0, host) } catch { clearTimeout(timer); finish(null) }
+  })
+}
+
+/** 从 start 往上找一个能用的端口；若遇到 Windows Hyper-V/WSL2 整段保留（如 50050-50150 全 EACCES），
+ *  跳段探测常见空闲段，最后兜底让 OS 分配空闲端口，绝不轻易报 no-free-port（issue #33）。 */
 export async function findFreePort(start, tries = 40, host = '127.0.0.1') {
   for (let p = Number(start); p < Number(start) + tries; p++) {
     if (await portFree(p, host)) return p
   }
-  return null
+  // 跨出 100~1000 端口的 Hyper-V/WSL2 保留区，尝试分散段
+  const fallbackStarts = [52100, 48100, 55100, 41100, 58100, 39100, 29100]
+  for (const base of fallbackStarts) {
+    for (let p = base; p < base + 10; p++) {
+      if (await portFree(p, host)) return p
+    }
+  }
+  return pickEphemeralPort(host)
 }
 
 /**
