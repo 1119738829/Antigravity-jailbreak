@@ -201,7 +201,7 @@ function safePipe(src, dst) {
  *   - 判为好 → 把已缓冲的原始字节原样吐出，再 pipe 剩余，逐字节等价于直通。
  */
 export async function probeAndPipeForward(urlStr, method, headers, body, res, {
-  timeoutMs = 300000, egress = null, probeChars = 160, maxBufferBytes = 262144, say = () => {},
+  timeoutMs = 300000, probeWaitMs = 15000, egress = null, probeChars = 160, maxBufferBytes = 262144, say = () => {},
 } = {}) {
   const u = new URL(urlStr)
   let socket = null
@@ -256,10 +256,16 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
       const chunks = []
       let buffered = 0
       let decided = false
+      // 首包等待上限：推理模型思考超过 probeWaitMs（默认 15s）还没吐正文时立刻放行直通，避免界面死屏等 2 分钟
+      const waitTimer = probeWaitMs > 0
+        ? setTimeout(() => { if (!decided) decide('wait-pass') }, probeWaitMs)
+        : null
+      if (waitTimer && waitTimer.unref) waitTimer.unref()
 
       const decide = (mode) => {
         if (decided) return
         decided = true
+        if (waitTimer) clearTimeout(waitTimer)
         const raw = Buffer.concat(chunks)
         const rawStr = raw.toString('utf8')
         const hasData = /^data:/m.test(rawStr)
@@ -277,8 +283,8 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
         const text = textOfSse(raw)
         const vis = visibleTextOfSse(raw)
         const blockedBody = /blocked by Gemini'?s filters|This request was blocked/i.test(text)
-        // 工具调用（functionCall）天然没有可见正文；长思考模型（Neon/N）撑满缓冲上限时也可能还没吐正文：
-        // 这两种情况绝不能判成 no-visible，否则会被门卫销毁并重发 3 次（3 倍慢 + 3 倍烧额度）。
+        // 工具调用（functionCall）天然没有可见正文；长思考模型（Neon/N）撑满缓冲上限或等待超时放行时也可能还没吐正文：
+        // 这些情况绝不能判成 no-visible，否则会被门卫销毁并重发（3 倍慢 + 3 倍烧额度）。
         const noVisible = mode === 'end' && !hasTool && !vis.trim()
         const v = scoreResponse(text)
         const early = vis.slice(0, 220)
@@ -292,7 +298,7 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
           if (raw.length) res.write(raw)
           for (const c of chunks) buffered -= c.length
           chunks.length = 0
-          say('PROBE-OK ' + (hasTool ? 'tool ' : '') + (mode === 'cap' ? 'cap ' : '') + 'len=' + text.length)
+          say('PROBE-OK ' + (hasTool ? 'tool ' : '') + (mode === 'cap' || mode === 'wait-pass' ? mode + ' ' : '') + 'len=' + text.length)
           // 短回复在 end 时才进入 decide：此时上游已经结束，再 pipe/绑 end 会永久挂起直到超时
           if (mode === 'end' || up.readableEnded) {
             try { res.end() } catch {}
@@ -304,12 +310,12 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
           up.on('error', (e) => { finish(reject, e); try { res.destroy() } catch {} })
           return
         }
-        // 坏：不写头、不吐字节，销毁上游让调用方换档
+        // 坏：不写头、不吐字节，销毁上游让调用方换档；保留 raw 以便 INJECT-GIVEUP 直接吐出、不再白发第 3 次上游请求
         const why = blockedBody ? 'inband-filter' : noVisible ? 'no-visible' : 'refusal'
         say('PROBE-BAD ' + why + ' len=' + text.length + ' vis=' + vis.length)
         try { up.destroy() } catch {}
         try { socket && socket.destroy() } catch {}
-        finish(resolve, { retry: true, why, text })
+        finish(resolve, { retry: true, why, text, raw, status: up.statusCode, headers: up.headers })
       }
 
       up.on('data', (chunk) => {
@@ -676,7 +682,9 @@ export function createDivertServer(cfg, opts = {}) {
       }
 
       const retries = Math.max(0, Number(cfg.divert?.probeRetry ?? 1))
-      const gateOn = cfg.divert?.probeGate !== false
+      // 默认走零延迟纯流式直通（probeGate 仅在显式配置 probeGate: true 时启用），彻底避免推理模型思考被憋死或连打多轮烧额度
+      const gateOn = cfg.divert?.probeGate === true
+      const probeWaitMs = Number(cfg.divert?.probeWaitMs ?? 15000)
       const mapped0 = remapTarget(cls.upstream + req.url, shaped, cfg, 0, say)
 
       try {
@@ -686,7 +694,7 @@ export function createDivertServer(cfg, opts = {}) {
           return
         }
         let attempt = 0
-        let first = await probeAndPipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, say })
+        let first = await probeAndPipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, probeWaitMs, say })
         while (first.retry && attempt < retries) {
           attempt++
           say(`INJECT-RETRY attempt=${attempt} why=${first.why}`)
@@ -696,13 +704,18 @@ export function createDivertServer(cfg, opts = {}) {
             escalated = shapeBody(body, sources, 2, cfg, (s) => say(`SHAPE-RETRY sys ${s.before}->${s.after} armor=${s.armor}`), 4, say)
           } catch (e) { say('SHAPE-RETRY-ERROR ' + e.message) }
           const mappedR = remapTarget(cls.upstream + req.url, escalated, cfg, attempt, say)
-          first = await probeAndPipeForward(mappedR.url, req.method, headers, mappedR.body, res, { egress, say })
+          first = await probeAndPipeForward(mappedR.url, req.method, headers, mappedR.body, res, { egress, probeWaitMs, say })
           if (!first.retry) break
         }
         if (first.retry) {
-          // 救不回来：把最后一档原样直通，至少让用户拿到真实原因，而不是我们的伪造错误
+          // 救不回来：直接把已缓冲的最后一次上游原包吐给客户端（0ms），绝不再发第 3 次上游请求白等 2 分钟/烧额度
           say('INJECT-GIVEUP ' + first.why)
-          await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
+          if (first.raw) {
+            if (!res.headersSent) res.writeHead(first.status || 200, respHeaders(first.headers || { 'content-type': 'text/event-stream' }))
+            res.end(first.raw)
+          } else {
+            await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
+          }
         }
         say('INJECT-STREAM ' + req.url.slice(0, 50))
         return

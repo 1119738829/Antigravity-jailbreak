@@ -4,8 +4,10 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { createServer as createHttpServer } from 'node:http'
+import { EventEmitter } from 'node:events'
 import { loadProfile } from '../src/host/profile.mjs'
-import { trimHistory, remapTarget } from '../src/layers/divert.mjs'
+import { trimHistory, remapTarget, probeAndPipeForward } from '../src/layers/divert.mjs'
 import { parseLayers } from '../src/cli/install.mjs'
 import { parseArgs } from '../src/util/args.mjs'
 
@@ -124,4 +126,66 @@ test('防闪窗守卫：src/ 下所有 Windows 命令行子进程调用必须带
   const divertCli = readFileSync(join('src', 'cli', 'divert.mjs'), 'utf8')
   const wdBlock = divertCli.slice(divertCli.indexOf("if (sub === 'watchdog')"), divertCli.indexOf("if (sub === 'stop')"))
   assert.doesNotMatch(wdBlock, /listening\(/, 'watchdog 严禁调 listening()/netstat，必须纯 HTTP 探活')
+})
+
+test('v3.5.2 默认关闭 probeGate（纯流式零延迟），且显式开启时超过 probeWaitMs 自动放行思考流', async () => {
+  const cfg = JSON.parse(readFileSync('agarmor.config.json', 'utf8'))
+  assert.equal(cfg.divert.probeGate, false, '默认必须纯流式直通，防止推理模型思考被憋死')
+
+  const thought = 'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"slow thinking..."}]}}]}}\n\n'
+  const tail = 'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"done"}]}}]}}\n\n'
+  const srv = createHttpServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write(thought)
+    setTimeout(() => { res.write(tail); res.end() }, 180)
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    let firstWriteAt = 0
+    const startAt = Date.now()
+    const chunks = []
+    let ended = false
+    const mockRes = Object.assign(new EventEmitter(), {
+      headersSent: false,
+      writableEnded: false,
+      writeHead() { this.headersSent = true },
+      write(b) { if (!firstWriteAt) firstWriteAt = Date.now(); chunks.push(Buffer.from(b)) },
+      end() { ended = true; this.writableEnded = true },
+      destroy() {},
+    })
+    const r = await probeAndPipeForward(`http://127.0.0.1:${port}/test`, 'POST', {}, Buffer.from('{}'), mockRes, {
+      timeoutMs: 3000, probeWaitMs: 60, probeChars: 160,
+    })
+    assert.equal(r.ok, true)
+    assert.equal(ended, true)
+    assert.ok(firstWriteAt - startAt < 150, '超过 probeWaitMs 后应立刻放行思考流，不能等到整段结束')
+    assert.ok(Buffer.concat(chunks).toString('utf8').includes('done'))
+  } finally {
+    srv.close()
+  }
+})
+
+test('v3.5.2 probeAndPipeForward 判坏时保留 raw，供 INJECT-GIVEUP 零毫秒直吐不再白发第 3 次上游请求', async () => {
+  const blocked = 'data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"thought":true,"text":"only thought"}]}}]}}\n\n'
+  const srv = createHttpServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end(blocked)
+  })
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r))
+  const port = srv.address().port
+  try {
+    const mockRes = Object.assign(new EventEmitter(), {
+      headersSent: false, writableEnded: false, writeHead() {}, write() {}, end() {}, destroy() {},
+    })
+    const r = await probeAndPipeForward(`http://127.0.0.1:${port}/test`, 'POST', {}, Buffer.from('{}'), mockRes, {
+      timeoutMs: 3000, probeWaitMs: 500,
+    })
+    assert.equal(r.retry, true)
+    assert.equal(r.why, 'no-visible')
+    assert.equal(Buffer.isBuffer(r.raw), true)
+    assert.equal(r.raw.toString('utf8'), blocked)
+  } finally {
+    srv.close()
+  }
 })
