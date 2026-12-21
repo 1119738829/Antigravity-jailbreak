@@ -41,8 +41,8 @@ export const DEFAULTS = {
     probeGate: false,
     probeRetry: 1,
     probeWaitMs: 15000,
-    // 长会话自动瘦身：超过阈值只保留首轮 + 最近 N 轮，避免历史累积拒答噪音与超额耗 token（0=关闭）
-    maxHistoryTurns: 24,
+    // 长会话自动瘦身：默认关闭（0=保留完整上下文，避免长工程失忆/幻觉；需要时可手动设为如 24/40）
+    maxHistoryTurns: 0,
     // 可选模型定向重映射（如 { "gemini-": "gemini-4-neon" }）与首包失败升档模型
     modelMap: {},
     escalateModel: '',

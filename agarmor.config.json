@@ -14,7 +14,7 @@
                    "proxy":  "",
                    "escalate":  false,
                    "brandInSystem":  false,
-                   "maxHistoryTurns":  24,
+                   "maxHistoryTurns":  0,
                    "modelMap":  {},
                    "escalateModel":  ""
                },
