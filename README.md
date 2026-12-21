@@ -8,7 +8,7 @@
 
 **别人交付一段提示词，这里交付一套带校验、可回滚、可升级的装甲系统。**
 
-**当前版本 v3.5.2 · 支持 Antigravity 2.42.0+（自动重锚适配）· Windows / macOS / `agy` CLI**
+**当前版本 v3.5.3 · 支持 Antigravity 2.42.0+（自动重锚适配）· Windows / macOS / `agy` CLI**
 
 <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue" alt="platform">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
@@ -21,7 +21,7 @@
 
 ### ⬇️ [下载最新版（Releases）](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [全部版本](https://github.com/Minglink/Antigravity-jailbreak/releases)
 
-当前发布：[**无限N代反重力破甲 v3.5.2**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.5.2) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
+当前发布：[**无限N代反重力破甲 v3.5.3**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.5.3) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
 
 </div>
 
@@ -117,7 +117,7 @@ hooks:  clean  可执行=5/5      漂移=0
 
 ## 宿主版本
 
-当前版本 **v3.5.2** · 画像 **2.42.0**（Windows + macOS 双平台 `exact` 精确命中，并支持后续小版本**自动重锚适配**）。宿主升级不用等发版：`install --apply` / `ensure --apply` 遇到未知新版本会自动以最高已有画像为模板重锚探测（覆盖率 ≥90% 且 `blockFit` 通过即自动生成本地画像），老版本画像按目录分存随时可回。
+当前版本 **v3.5.3** · 画像 **2.42.0**（Windows + macOS 双平台 `exact` 精确命中，并支持后续小版本**自动重锚适配**）。宿主升级不用等发版：`install --apply` / `ensure --apply` 遇到未知新版本会自动以最高已有画像为模板重锚探测（覆盖率 ≥90% 且 `blockFit` 通过即自动生成本地画像），老版本画像按目录分存随时可回。
 
 <details open>
 <summary><b>v3.4.0 – v3.5.0 重大升级：2.42.0 适配 + 极速稳定 + 自动重锚 + 看门狗</b></summary>

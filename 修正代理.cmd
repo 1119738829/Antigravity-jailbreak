@@ -1,5 +1,5 @@
 @echo off
 chcp 65001>nul
 cd /d "%~dp0"
-node bin\agarmor.mjs divert start
+node bin\agarmor.mjs divert start --watchdog
 pause

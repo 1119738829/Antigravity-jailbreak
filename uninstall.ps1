@@ -1,8 +1,9 @@
 ﻿# 无限N代-反重力 · 卸载（完整回到原样）
 
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
+try { $PSNativeCommandUseErrorActionPreference = $false } catch {}
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
-chcp 65001 > $null 2>&1
+try { chcp 65001 > $null 2>&1 } catch {}
 
 $Kit = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $Cli = Join-Path $Kit 'bin\agarmor.mjs'

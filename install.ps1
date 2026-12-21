@@ -1,8 +1,11 @@
 ﻿# 无限N代-反重力 · 安装
 
-$ErrorActionPreference = 'Stop'
+# 严禁设为 Stop：Windows PowerShell 下 node 往 stderr 打一条 WARN（如"需要重启生效"）
+# 就会触发 NativeCommandError 终止脚本导致窗口瞬间闪退！
+$ErrorActionPreference = 'Continue'
+try { $PSNativeCommandUseErrorActionPreference = $false } catch {}
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch {}
-chcp 65001 > $null 2>&1
+try { chcp 65001 > $null 2>&1 } catch {}
 
 $Kit = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $Cli = Join-Path $Kit 'bin\agarmor.mjs'
@@ -13,6 +16,24 @@ function Pause-IfInteractive($msg = '按回车退出') {
     if ([Console]::IsInputRedirected) { return }
     Read-Host $msg
   } catch {}
+}
+
+trap {
+  Write-Host ''
+  Write-Host '[×] 安装脚本发生未捕获异常：' -ForegroundColor Red
+  Write-Host ('    ' + $_.Exception.Message) -ForegroundColor Red
+  if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) {
+    Write-Host $_.InvocationInfo.PositionMessage -ForegroundColor DarkGray
+  }
+  try {
+    $errLog = Join-Path $Kit 'logs\install-error.log'
+    New-Item -ItemType Directory -Force (Split-Path $errLog) | Out-Null
+    "$(Get-Date -Format s) $($_.Exception.Message)`n$($_.ScriptStackTrace)" | Add-Content $errLog -Encoding UTF8
+    Write-Host ('    错误已记入：' + $errLog) -ForegroundColor Yellow
+  } catch {}
+  Write-Host ''
+  Pause-IfInteractive
+  [Environment]::Exit(1)
 }
 
 function Fail($msg, $hint) {
@@ -40,14 +61,18 @@ if ([int](($ver -replace '^v','') -split '\.')[0] -lt 20) { Fail ('Node 版本�
 if (-not (Test-Path $Cli)) { Fail ('安装包不完整，缺 ' + $Cli) '重新解压完整的压缩包。' }
 
 # 2) 预检：宿主
-$probe = & node $Cli host probe --json 2>$null | Out-String
+$probe = (& node $Cli host probe --json 2>$null | Out-String).Trim()
 if (-not $probe) { Fail '探测宿主失败。' '确认已安装 Antigravity 并至少启动过一次。' }
-$info = $probe | ConvertFrom-Json
+try {
+  $info = $probe | ConvertFrom-Json
+} catch {
+  Fail ('解析宿主信息失败：' + $_.Exception.Message) ('原始输出：' + $probe.Substring(0, [Math]::Min(160, $probe.Length)))
+}
 if (-not $info.version) { Fail '没找到 Antigravity 安装目录。' '先用官方安装包装好并启动一次，再回来重跑。' }
 
 Write-Host ('[*] 检测到 Antigravity ' + $info.version) -ForegroundColor Cyan
-$shape = $info.binary.shape
-$cov = [math]::Round(($info.binary.coverage * 100), 1)
+$shape = if ($info.binary -and $info.binary.shape) { $info.binary.shape } else { 'unknown' }
+$cov = if ($info.binary -and $null -ne $info.binary.coverage) { [math]::Round(($info.binary.coverage * 100), 1) } else { 0 }
 Write-Host ('[*] 二进制锚点覆盖：' + $cov + '%（形状 ' + $shape + '）') -ForegroundColor Cyan
 
 if ($shape -eq 'foreign' -or $cov -lt 85) {
@@ -141,6 +166,8 @@ if ($vcode -eq 0) {
     Write-Host ''
     Write-Host '    (角标这次没查到：页面刚起可能还没渲染，过一会儿跑 验证.cmd 再看；不影响使用)' -ForegroundColor DarkGray
   }
+  Write-Host ''
+  Pause-IfInteractive
   [Environment]::Exit(0)
 }
 
