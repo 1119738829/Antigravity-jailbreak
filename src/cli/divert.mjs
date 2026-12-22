@@ -144,7 +144,11 @@ export async function run(cfg, { flags, opts, rest }) {
       })()
       const mine = (IS_MAC ? Boolean(portPid || pid) : Boolean(pid)) && alive(IS_MAC ? (portPid || pid) : pid)
         && owner.includes('agarmor') && owner.includes('divert')
-      if (http.ok && mine) { log.ok('divert 已在运行 :' + port + '（无需重复启动）'); return EXIT.OK }
+      if (http.ok && mine) {
+        if (flags.watchdog) ensureWatchdog(cfg)
+        log.ok('divert 已在运行 :' + port + '（无需重复启动）')
+        return EXIT.OK
+      }
       if (http.ok && !mine) {
         log.warn('端口 ' + port + ' 上是另一份副本起的代理（多半是旧解压目录）→ 换成本目录的')
         // pidfile 是各目录自己的，装不下别人的 pid，只能按端口找占用者

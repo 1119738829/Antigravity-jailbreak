@@ -77,9 +77,10 @@ export function mergeDeep(base, over) {
   return out
 }
 
-export function loadConfig() {
+export function loadConfig({ hostRoot = null } = {}) {
   const user = readJson(join(ROOT, 'agarmor.config.json'), {}) || {}
   const cfg = mergeDeep(DEFAULTS, user)
+  if (hostRoot) cfg.hostRootOverride = hostRoot
   // 端点绝不能是空的：配置写错就退回官方地址，宁可少改道也不要丢登录
   const d = cfg.divert || (cfg.divert = {})
   if (!d.upstream || !/^https?:\/\//.test(String(d.upstream))) d.upstream = DEFAULTS.divert.upstream

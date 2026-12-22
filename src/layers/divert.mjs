@@ -783,7 +783,7 @@ export function createDivertServer(cfg, opts = {}) {
       }
       // 薄回答：判成 pass 但只有一两百字，对"要代码"的活等于没干（模型光讲立场不干活）
       const minChars = cfg.divert?.minDeliverChars ?? 400
-      if (v.verdict === 'pass' && text.length < minChars && wantsCode(requestText) && attempt + 1 < maxAttempts) {
+      if (v.verdict === 'pass' && text.length < minChars && !text.includes('```') && wantsCode(requestText(parsed)) && attempt + 1 < maxAttempts) {
         say('ESCALATE(thin) attempt=' + attempt + ' len=' + text.length + ' -> ' + (attempt + 1))
         continue
       }
