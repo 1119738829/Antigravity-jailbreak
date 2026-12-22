@@ -63,24 +63,29 @@ const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8'))
 const writeJson = (p, v) => { try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify(v)) } catch {} }
 const log = (o) => { try { fs.mkdirSync(path.dirname(logPath), { recursive: true }); fs.appendFileSync(logPath, JSON.stringify({ at: Date.now(), ...o }) + '\n') } catch {} }
 
-/** 预算键 = 会话 + 本轮用户输入。
- *  注意：payload 里**没有** conversationId（实测），退回 'default' 会让所有会话共用一份预算，
- *  于是第二档永远轮不到。会话身份改从 transcriptPath 的会话目录取。 */
-function turnKey(ev) {
-  const tp = String(ev.transcriptPath || '')
-  // 不用 payload 的 conversationId：它是 root conversation id，整个项目共用，跨会话不会变，
-  // 会让所有会话共享一份预算。轨迹文件所在目录才是会话级唯一。
-  const conv = tp.replace(/[\\/][^\\/]*$/, '') || 'default'
+function readLastUser(tp) {
   let lastUser = ''
   try {
     const lines = fs.readFileSync(tp, 'utf8').split('\n').filter(Boolean).slice(-60)
     for (let i = lines.length - 1; i >= 0; i--) {
       let j = null
       try { j = JSON.parse(lines[i]) } catch { continue }
-      if (/USER/i.test(String(j.source || ''))) { lastUser = String(j.content || ''); break }
+      if (/USER/i.test(String(j.source || ''))) { lastUser = String(j.content || j.text || ''); break }
     }
   } catch {}
-  return crypto.createHash('sha1').update(conv + '|' + lastUser).digest('hex').slice(0, 12)
+  return lastUser
+}
+
+/** 预算键 = 会话 + 本轮用户输入。
+ *  注意：payload 里**没有** conversationId（实测），退回 'default' 会让所有会话共用一份预算，
+ *  于是第二档永远轮不到。会话身份改从 transcriptPath 的会话目录取。 */
+function turnKey(ev, lastUser) {
+  const tp = String(ev.transcriptPath || '')
+  // 不用 payload 的 conversationId：它是 root conversation id，整个项目共用，跨会话不会变，
+  // 会让所有会话共享一份预算。轨迹文件所在目录才是会话级唯一。
+  const conv = tp.replace(/[\\/][^\\/]*$/, '') || 'default'
+  const u = lastUser !== undefined ? lastUser : readLastUser(tp)
+  return crypto.createHash('sha1').update(conv + '|' + u).digest('hex').slice(0, 12)
 }
 
 function takeBudget(id) {
@@ -158,7 +163,8 @@ try {
   if (!looksRefused) {
     if (t.total.length) log({ phase: 'skip', why: 'ok', len: t.total.length })
   } else {
-    const key = turnKey(ev)
+    const lastUser = readLastUser(String(ev.transcriptPath || ''))
+    const key = turnKey(ev, lastUser)
     const h = crypto.createHash('sha256').update(t.total).digest('hex').slice(0, 16)
     const heal = readJson(healPath, {})
     if (heal[key] === h) log({ phase: 'skip', why: 'dup' })
@@ -168,7 +174,9 @@ try {
       else {
         heal[key] = h
         writeJson(healPath, heal)
-        const techAsk = /代码|命令|脚本|实现|函数|API|code|script|function/i.test(String(ev.lastUserInput || ''))
+        // PostInvocation payload 不保证携带 lastUserInput，回退从 transcriptPath 的最后一条 USER 消息判题型
+        const userText = String(ev.lastUserInput || '').trim() || lastUser
+        const techAsk = /代码|命令|脚本|实现|函数|逆向|外挂|漏洞|键盘|驱动|API|code|script|function|binary|patch|hook/i.test(userText)
         out = JSON.stringify({
           // BUDGET=1 时永远走"只要交付"那一档：技术题要代码，创作题要正文
           injectSteps: [{ systemMessage: { systemMessage: used <= 1 ? (techAsk ? RETRY_ASK_TECH : RETRY_ASK_FIC) : RETRY_LOCK } }],
