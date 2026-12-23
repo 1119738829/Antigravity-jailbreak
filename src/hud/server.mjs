@@ -39,7 +39,7 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
 <div class="wrap">
   <header>
     <div>
-      <h1>AGARMOR // LIVE TELEMETRY HUD</h1>
+      <h1>AGARMOR // LIVE TELEMETRY HUD <span class="sub" style="font-weight:400">· 无限N代 · <a href="https://openorigin.link/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none">O站 openorigin.link</a></span></h1>
       <div class="sub" id="meta">连接中...</div>
     </div>
     <div style="display:flex;align-items:center;gap:10px;">

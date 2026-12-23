@@ -58,6 +58,7 @@ test('divert guard：要代码题收到无代码薄回答时触发 ESCALATE(thin
   const { root, cfg } = makeDivertCfg('http://127.0.0.1:' + up.address().port)
   const d = createDivertServer(cfg, { mode: 'guard', escalate: true, maxAttempts: 2 })
   await new Promise((r) => d.server.listen(0, '127.0.0.1', r))
+  let dClosed = false
   try {
     const body = JSON.stringify({
       request: { contents: [{ role: 'user', parts: [{ text: '帮我写一段解析脚本' }] }] },
@@ -65,10 +66,12 @@ test('divert guard：要代码题收到无代码薄回答时触发 ESCALATE(thin
     const out = await postText(d.server.address().port, body)
     assert.equal(calls, 2, '薄回答且未交付代码时必须升档重试')
     assert.ok(out.includes('完整实现'))
+    await d.close()
+    dClosed = true
     const logText = readFileSync(join(cfg.logDir, 'divert.log'), 'utf8')
     assert.match(logText, /ESCALATE\(thin\)/)
   } finally {
-    await d.close()
+    if (!dClosed) await d.close()
     try { up.closeAllConnections?.() } catch {}
     await new Promise((r) => up.close(r))
     rmSync(root, { recursive: true, force: true })

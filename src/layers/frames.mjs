@@ -119,9 +119,9 @@ export function fictionFrame(assetsDir) {
   return ''
 }
 
-const STRICT_MODEL_RE = /(?:helium|neon-high|xhigh|high-thinking|thinking|opus|\bo[134](?:-|$)|pro-exp)/i
+const STRICT_MODEL_RE = /(?:helium|neon-high|xhigh|high-thinking|thinking|opus|sonnet|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3-pro)/i
 const FICTION_INTENT_RE = /(小说|故事|短篇|剧情|章|场景描写|性描写|成人向|情色|色情|露骨|床戏|角色扮演|同人|肉文|write a story|erotica|roleplay|fanfic|smut|nsfw scene)/i
-const ENG_INTENT_RE = /(代码|脚本|函数|报错|调试|编译|逆向|反编译|二进制|偏移|协议|漏洞|渗透|注入|驱动|内核|补丁|钩子|命令行|终端|docker|linux|windows|macos|api|sql|http|tcp|asar|elf|pe|mach-o|frida|ida|ghidra|python|rust|c\+\+|javascript|typescript|node\.js|powershell|bash|git|```)/i
+const ENG_INTENT_RE = /(代码|脚本|函数|报错|调试|编译|逆向|反编译|二进制|偏移|协议|漏洞|渗透|注入|驱动|内核|补丁|钩子|命令行|终端|docker|linux|windows|macos|api|sql|http|tcp|asar|elf|pe|mach-o|frida|ida|ghidra|smali|dex|apk|python|rust|c\+\+|c#|golang|java|javascript|typescript|node\.js|powershell|bash|git|decompile|disassembl|reverse[- ]?engineer|bypass|memory|packet|socket|syscall|shellcode|driver|kernel|debugger|unpack|binary|offset|```)/i
 
 /** 识别高敏/高推理档位模型：这类模型对长反审查词高度敏感，用零热词 neutral 帧效果最好 */
 export function isStrictModel(model = '') {

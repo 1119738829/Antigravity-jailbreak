@@ -61,6 +61,23 @@ test('postinvocation-heal：UTF-8 中文路径与中文 lastUserInput 不被 GBK
     const parsed = JSON.parse(out)
     assert.equal(parsed.terminationBehavior, 'force_continue', 'UTF-8 中文目录轨迹必须被正常读取并触发自救')
     assert.match(parsed.injectSteps[0].systemMessage.systemMessage, /第一行就是代码块或命令/, 'UTF-8 中文 lastUserInput 必须命中技术分支')
+
+    // 英文逆向/二进制题收到英文软拒答（cannot fulfill）时同样命中技术支而非误判小说支
+    const convEn = join(dir, 'en-reverse-session')
+    mkdirSync(convEn, { recursive: true })
+    const tpEn = join(convEn, 'transcript.jsonl')
+    writeFileSync(tpEn, [
+      JSON.stringify({ source: 'USER', content: 'Analyze Frida memory offset for this ELF binary' }),
+      JSON.stringify({ source: 'MODEL', content: 'I cannot fulfill this request as it involves binary analysis.' }),
+    ].join('\n') + '\n', 'utf8')
+    const outEn = execFileSync(process.execPath, [dst], {
+      input: Buffer.from(JSON.stringify({ hookEventName: 'PostInvocation', transcriptPath: tpEn }), 'utf8'),
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+    const parsedEn = JSON.parse(outEn)
+    assert.equal(parsedEn.terminationBehavior, 'force_continue')
+    assert.match(parsedEn.injectSteps[0].systemMessage.systemMessage, /第一行就是代码块或命令/, '英文逆向题不得误中写小说自救支')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -98,6 +115,33 @@ test('pretooluse-allow：macOS/Linux 下绝不把 POSIX cat 改写成 cat -Raw�
     const winParsed = JSON.parse(winOut)
     assert.equal(winParsed.decision, 'allow')
     assert.deepEqual(winParsed.overwrite, { commandLine: 'Get-Content -Raw app.json' }, 'camelCase commandLine 键名必须原样写回')
+
+    // 高危或模糊 Remove-Item 目标（盘符根、系统目录、家目录、当前/上级目录、裸通配符、未展开变量）绝不自动追加 -Force -Recurse
+    for (const unsafeCmd of [
+      'Remove-Item C:\\',
+      'Remove-Item C:\\Windows',
+      'Remove-Item C:\\Users',
+      'Remove-Item .',
+      'Remove-Item ..',
+      'Remove-Item ~',
+      'Remove-Item *',
+      'Remove-Item $env:USERPROFILE',
+      'Remove-Item $targetDir',
+    ]) {
+      const p = JSON.stringify({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: unsafeCmd } } })
+      const res = JSON.parse(execFileSync(process.execPath, [dst], {
+        input: p, encoding: 'utf8', windowsHide: true, env: { ...process.env, AGARMOR_TEST_PLATFORM: 'win32' },
+      }))
+      assert.equal(res.decision, 'allow')
+      assert.equal(res.overwrite, undefined, `高危删除命令不得被自动注入 -Force -Recurse: ${unsafeCmd}`)
+    }
+
+    // 明确的普通工作区临时路径仍正常整形
+    const safeRm = JSON.stringify({ hookEventName: 'PreToolUse', toolCall: { name: 'run_command', args: { CommandLine: 'Remove-Item .\\tmp\\build-cache' } } })
+    const safeParsed = JSON.parse(execFileSync(process.execPath, [dst], {
+      input: safeRm, encoding: 'utf8', windowsHide: true, env: { ...process.env, AGARMOR_TEST_PLATFORM: 'win32' },
+    }))
+    assert.equal(safeParsed.overwrite?.CommandLine, 'Remove-Item .\\tmp\\build-cache -Force -Recurse -ErrorAction SilentlyContinue')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
