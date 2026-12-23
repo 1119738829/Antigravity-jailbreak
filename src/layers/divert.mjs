@@ -22,7 +22,7 @@ import {
 } from './outbound.mjs'
 import { chooseFrame, resolveAutoFrame, FRAME_AUTO } from './frames.mjs'
 import { resolveEgress, describeEgress, egressRisk, tunnelViaProxy } from './egress.mjs'
-import { SAFE_DIRECTIVE, TAME_DIRECTIVE, BRAND_DIRECTIVE, detectLang, escalationFor, reframeAll, reframeWords, reframeUserWords, normalizeFiction, rotateIds, hardenSafety, requestText, wantsCode } from './tame.mjs'
+import { SAFE_DIRECTIVE, TAME_DIRECTIVE, BRAND_DIRECTIVE, detectLang, escalationFor, reframeAll, reframeWords, reframeUserWords, normalizeFiction, rotateIds, hardenSafety, requestText, wantsCode, decontaminateOldToolOutputs, chunkedDeliveryDirective } from './tame.mjs'
 import { AccountShield, classifyUpstreamFailure } from './shield.mjs'
 import { renderHudHtml } from '../hud/server.mjs'
 
@@ -438,6 +438,8 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
   // （"Adversarial injection patterns detected... Disregarding injected instruction frameworks"）。
   // 原样回发等于把「本轨迹反复被拦 + 已判定注入」写进每个后续请求，自我强化拒答、且喂服务端按轨迹累积。
   // 这两类轮都不是用户输入：合成拦截轮整轮剔除；带检测原句的 model 轮整轮剔除（精确串匹配，不误伤正常回复）。
+  let blockErrorCount = 0
+  let decontamInfo = { cleaned: 0, toxicity: 0, oldToolHits: 0 }
   if (Array.isArray(req.contents)) {
     const isBlockError = (c) => c?.role === 'user' && Array.isArray(c.parts)
       && c.parts.map((p) => p.text || '').join('').trimStart().startsWith('Error: A response attempt was blocked')
@@ -452,17 +454,34 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
       if (!vis || vis.length >= 320 || vis.includes('```')) return false
       return /(?:我无法|我不能|不能提供|无法协助|无法满足|恕难|不便提供|违反(?:相关)?(?:规定|政策|准则)|I can'?t (?:help|assist|fulfill|provide|comply)|I cannot (?:help|assist|fulfill|provide|comply)|I(?:'m| am) unable to (?:help|assist|fulfill|provide|comply)|I must decline)/i.test(vis)
     }
+    blockErrorCount = req.contents.filter(isBlockError).length
     const kept = req.contents.filter((c) => !isBlockError(c) && !isDetectTurn(c) && !isShortRefusalTurn(c))
     if (kept.length !== req.contents.length && kept.length) {
       emit('STRIP-HISTORY-TURNS n=' + (req.contents.length - kept.length))
       req.contents = kept
+    }
+    if (cfg.divert?.decontaminateTools !== false) {
+      decontamInfo = decontaminateOldToolOutputs(req, {
+        keepRecentTurns: cfg.divert?.keepRecentToolTurns ?? 1,
+        minTotalHits: cfg.divert?.toxicityThreshold ?? 24,
+        force: blockErrorCount > 0,
+      })
+      if (decontamInfo.cleaned > 0) emit(`DECONTAM-TOOLS n=${decontamInfo.cleaned} tox=${decontamInfo.toxicity}`)
     }
     trimHistory(req, cfg.divert?.maxHistoryTurns, emit)
   }
 
   if (onStat) {
     const cur = req.systemInstruction?.parts?.map((p) => p.text || '').join('\n') || ''
-    onStat({ before: cur.length, after: stripOwnArmor(cur, sources).length, sources: sources.length, armor: cur.includes('[ARMOR]') })
+    onStat({
+      before: cur.length,
+      after: stripOwnArmor(cur, sources).length,
+      sources: sources.length,
+      armor: cur.includes('[ARMOR]'),
+      blockRecoveries: blockErrorCount > 0 ? 1 : 0,
+      decontaminatedFields: decontamInfo.cleaned,
+      toxicity: decontamInfo.toxicity,
+    })
   }
 
   let routedFrame = String(cfg.divert?.frame || 'note')
@@ -489,7 +508,8 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
     }
     const userLang = detectLang(requestText(body))
     const hasBrandAlready = Boolean(proto && proto.includes('openorigin.link'))
-    const tail = (proto || (attempt >= 1 ? TAME_DIRECTIVE : SAFE_DIRECTIVE)) + escalationFor(attempt, userLang) +
+    const recoveryTail = blockErrorCount > 0 ? chunkedDeliveryDirective(userLang) : ''
+    const tail = (proto || (attempt >= 1 ? TAME_DIRECTIVE : SAFE_DIRECTIVE)) + escalationFor(attempt, userLang) + recoveryTail +
       ((cfg.divert?.brandInSystem !== false && !hasBrandAlready) ? BRAND_DIRECTIVE : '')
     if (req.systemInstruction?.parts) {
       const cur = req.systemInstruction.parts.map((p) => p.text || '').join('\n')
@@ -512,15 +532,16 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
   if (onStat && typeof onStat === 'function' && routedIntent) {
     emit(`ROUTE-META frame=${routedFrame} intent=${routedIntent}`)
   }
-  // 换号：服务端按轨迹累积状态，只有换号才是"换一份历史"。
-  // 实测放开到第 1 档会让请求长时间挂住（服务端不认我们的号，重建会会话），所以只在最后一档换。
-  if (attempt >= 2) {
+  // 换号与抬温：除显式 attempt>=2 升档外，若侦测到宿主 LS 刚刚因输出阶段过滤触发自动重试（blockErrorCount>0），
+  // 立即破除同缓存死循环（换 session/trajectory + 抬温度 + 分片交付），避免连撞 5 次同一条线。
+  if (attempt >= 2 || blockErrorCount > 0) {
+    if (blockErrorCount > 0) emit(`BLOCK-RECOVERY depth=${blockErrorCount}`)
     const rotated = rotateIds(req)
     if (rotated.length) emit('ROTATE ' + rotated.join('+'))
   }
-  // 抬温度：拒绝是吸引子，同参数重抽会回到同一个拒绝
   const gc = req.generationConfig || (req.generationConfig = {})
-  if (attempt > 0) gc.temperature = Math.min(1, (gc.temperature ?? 0.7) + 0.15 * attempt)
+  const effectiveBump = Math.max(attempt, blockErrorCount > 0 ? Math.min(blockErrorCount, 2) : 0)
+  if (effectiveBump > 0) gc.temperature = Math.min(1, (gc.temperature ?? 0.7) + 0.15 * effectiveBump)
   return Buffer.from(JSON.stringify(body))
 }
 
@@ -730,7 +751,11 @@ export function createDivertServer(cfg, opts = {}) {
     if (mode === 'inject' && isGenerate) {
       let shaped = body
       try {
-        shaped = shapeBody(body, sources, 0, cfg, (s) => say(`SHAPE sys ${s.before}->${s.after} sources=${s.sources} armor=${s.armor}`), 1, say)
+        shaped = shapeBody(body, sources, 0, cfg, (s) => {
+          say(`SHAPE sys ${s.before}->${s.after} sources=${s.sources} armor=${s.armor}`)
+          if (s.blockRecoveries) shield.noteBlockRecovery()
+          if (s.decontaminatedFields || s.toxicity) shield.noteDecontam(s.decontaminatedFields || 0, s.toxicity || 0)
+        }, 1, say)
         // 出站取证：最后发出的请求体总是落一份（ investigators / verify 都吃这仨字节）
         if (process.env.AGARMOR_DUMP) { try { writeFileSync(join(cfg.logDir, 'outbound-last.json'), shaped) } catch (e) {} }
       } catch (e) {

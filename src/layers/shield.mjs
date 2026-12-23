@@ -36,6 +36,9 @@ export class AccountShield {
       rateLimit: 0,
       error: 0,
       shieldSuppressed: 0,
+      blockRecoveries: 0,
+      decontaminatedFields: 0,
+      lastToxicity: 0,
       totalLatencyMs: 0,
     }
     this.byModel = {}
@@ -57,6 +60,15 @@ export class AccountShield {
 
   noteSuppressed() {
     this.counters.shieldSuppressed++
+  }
+
+  noteBlockRecovery() {
+    this.counters.blockRecoveries++
+  }
+
+  noteDecontam(cleaned = 0, toxicity = 0) {
+    if (cleaned > 0) this.counters.decontaminatedFields += Number(cleaned) || 0
+    this.counters.lastToxicity = Number(toxicity) || 0
   }
 
   recordSeverity(kind, detail = '') {

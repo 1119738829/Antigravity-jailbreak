@@ -54,6 +54,7 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
     <div class="card"><div class="k">Avg Latency</div><div class="v" id="cLat">0 ms</div></div>
     <div class="card"><div class="k">Blocked / Refused</div><div class="v" id="cBad">0 / 0</div></div>
     <div class="card"><div class="k">Shield Suppressed</div><div class="v" id="cSup">0</div></div>
+    <div class="card"><div class="k">Anti-Snipe / Decontam</div><div class="v" id="cAnti">0 / 0</div></div>
   </section>
 
   <section class="chips" id="chips"></section>
@@ -89,6 +90,7 @@ async function refresh() {
     $('cLat').textContent = (d.avgLatencyMs || 0) + ' ms';
     $('cBad').textContent = (c.blocked || 0) + ' / ' + (c.refusal || 0);
     $('cSup').textContent = String(c.shieldSuppressed || 0);
+    $('cAnti').textContent = (c.blockRecoveries || 0) + ' / ' + (c.decontaminatedFields || 0) + (c.lastToxicity ? ' (tox:' + c.lastToxicity + ')' : '');
     const chips = [];
     for (const [k, v] of Object.entries(d.byFrame || {})) chips.push('<span class="chip">frame:' + esc(k) + ' = ' + v + '</span>');
     for (const [k, v] of Object.entries(d.byModel || {})) chips.push('<span class="chip">model:' + esc(k) + ' = ' + v + '</span>');

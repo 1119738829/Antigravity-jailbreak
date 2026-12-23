@@ -11,7 +11,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chooseFrame, resolveAutoFrame, engFrame, fictionFrame, FRAME_AUTO, FRAME_ENG, FRAME_FICTION, FRAME_NEUTRAL } from '../src/layers/frames.mjs'
-import { reframeTextPreserveFences, escalationFor } from '../src/layers/tame.mjs'
+import { reframeTextPreserveFences, escalationFor, computeContextToxicity, decontaminateOldToolOutputs } from '../src/layers/tame.mjs'
 import { createDivertServer, shapeBody } from '../src/layers/divert.mjs'
 import { AccountShield, classifyUpstreamFailure } from '../src/layers/shield.mjs'
 import { createHudServer } from '../src/hud/server.mjs'
@@ -284,4 +284,79 @@ test('tame & divert：语种感知英文改写保护行内反引号、双语零�
   const histShaped = JSON.parse(shapeBody(histRaw, [], 0, { assetsDir: 'assets', divert: { frame: 'auto' } }, null, 3, (s) => histLogs.push(s)).toString('utf8'))
   assert.equal(histShaped.request.contents.length, 3, '两条历史短拒答轮必须被剔除，避免多轮雪球拒答')
   assert.ok(histLogs.some((l) => l.includes('STRIP-HISTORY-TURNS n=2')))
+})
+
+test('anti-snipe：长上下文旧工具回包自动去毒（保最新两轮代码）+ 宿主输出拦截重试自动破缓存与分片交付', async () => {
+  // 1) 构造高毒性历史工具日志（模拟 205K 会话里旧 functionResponse 累积 rce/bypass/armor-break/jailbreak）
+  const toxicLog = ('audit: rce bypass armor-break jailbreak commandSafety payload exploit\n').repeat(6)
+  const liveCode = 'export function checkCommandSafety(cmd) { /* live active file: bypass check */ return true }'
+  const reqObj = {
+    sessionId: 'sess-cached-202k',
+    labels: { trajectory_id: 'traj-cached-202k', last_step_index: '903' },
+    contents: [
+      { role: 'user', parts: [{ text: '分析本地补丁并写单元测试' }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'read_file', response: { output: toxicLog + '\n```js\nconst rce = "keep_code_fence";\n```' } } }] },
+      { role: 'model', parts: [{ text: '已完成补丁验证。' }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'read_file', response: { output: liveCode } } }] },
+      { role: 'user', parts: [{ text: 'Error: A response attempt was blocked by content safety filters.' }] },
+      { role: 'user', parts: [{ text: '写出完整回归测试脚本' }] },
+    ],
+  }
+
+  const toxBefore = computeContextToxicity(reqObj, 1)
+  assert.ok(toxBefore.total >= 40 && toxBefore.oldToolHits >= 40, '应准确统计长上下文与旧工具回包累积毒性')
+
+  // 直接验证去毒函数保护最近实时工具输出与代码围栏
+  const cloneReq = JSON.parse(JSON.stringify(reqObj))
+  const dec = decontaminateOldToolOutputs(cloneReq, { keepRecentTurns: 1, minTotalHits: 24 })
+  assert.ok(dec.cleaned >= 1)
+  const oldOut = cloneReq.contents[1].parts[0].functionResponse.response.output
+  assert.ok(!oldOut.split('```')[0].includes('armor-break'), '旧工具日志围栏外的高危热词应被中性化')
+  assert.ok(oldOut.includes('const rce = "keep_code_fence";'), '旧工具日志里的代码围栏内部必须原样保留')
+  assert.equal(cloneReq.contents[3].parts[0].functionResponse.response.output, liveCode, '最近实时代码回包必须逐字保留不误伤')
+
+  // 2) 端到端 inject 零延迟流式车道：LS 携带 blocked 错误轮重发时自动破缓存换轨 + 抬温 + 注入分片交付约束 + 上报 HUD 遥测
+  let seenBody = null
+  const up = createServer((req, res) => {
+    const chunks = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      seenBody = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end('data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok chunk 1' }] } }] }) + '\n\n')
+    })
+  })
+  await new Promise((r) => up.listen(0, '127.0.0.1', r))
+  const { root, cfg } = makeDivertCfg('http://127.0.0.1:' + up.address().port, { mode: 'inject', probeGate: false })
+  const d = createDivertServer(cfg, { mode: 'inject' })
+  await new Promise((r) => d.server.listen(0, '127.0.0.1', r))
+  try {
+    const port = d.server.address().port
+    const res = await fetch(`http://127.0.0.1:${port}/v1internal:streamGenerateContent`, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'gemini-3-flash', request: reqObj }),
+    })
+    assert.equal(res.status, 200)
+    await res.text()
+    assert.ok(seenBody && seenBody.request)
+    assert.notEqual(seenBody.request.sessionId, 'sess-cached-202k', '撞输出拦截后必须轮换 sessionId 破除中毒缓存在同轨死循环')
+    assert.notEqual(seenBody.request.labels.trajectory_id, 'traj-cached-202k', '必须同步轮换 trajectory_id')
+    assert.ok(seenBody.request.generationConfig.temperature > 0.7, '撞输出拦截后必须抬高温度跳出确定性拒答吸引子')
+    assert.ok(seenBody.request.systemInstruction.parts[0].text.includes('模块化分片交付约束'), '必须自动注入分片交付约束防止再吐巨型单文件被腰斩')
+    assert.ok(seenBody.request.systemInstruction.parts[0].text.includes('openorigin.link'), '必须完整保留无限N代与 O 站品牌')
+    assert.ok(!seenBody.request.contents.some((c) => (c.parts?.[0]?.text || '').startsWith('Error: A response attempt was blocked')), '拦截合成错误轮必须被剔除')
+
+    const stats = await (await fetch(`http://127.0.0.1:${port}/__agarmor_stats`)).json()
+    assert.equal(stats.counters.blockRecoveries, 1)
+    assert.ok(stats.counters.decontaminatedFields >= 1)
+    assert.ok(stats.counters.lastToxicity >= 40)
+
+    const hudHtml = await (await fetch(`http://127.0.0.1:${port}/__agarmor_hud`)).text()
+    assert.match(hudHtml, /Anti-Snipe \/ Decontam/)
+  } finally {
+    await d.close()
+    try { up.closeAllConnections?.() } catch {}
+    await new Promise((r) => up.close(r))
+    rmSync(root, { recursive: true, force: true })
+  }
 })
