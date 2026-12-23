@@ -45,7 +45,9 @@ function gateReceipt(ctx) {
 function recencyLock(ctx) {
   const text = String(ctx.lastUserInput || '').trim()
   if (!text) return null
-  const cid = String(ctx.conversationId || 'default')
+  const tp = String(ctx.transcriptPath || '')
+  const conv = tp ? tp.replace(/[\\/][^\\/]*$/, '') : String(ctx.conversationId || 'default')
+  const cid = conv || 'default'
   const h = crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
   const store = readJson(dedupePath, {})
   if (store[cid] === h) return null
@@ -56,10 +58,22 @@ function recencyLock(ctx) {
   return RECENCY_LOCK
 }
 
-let payload = {}
-try {
-  payload = JSON.parse(fs.readFileSync(0, 'utf8') || '{}')
-} catch { payload = {} }
+function readPayload() {
+  let buf = Buffer.alloc(0)
+  try { buf = fs.readFileSync(0) } catch { return {} }
+  for (const enc of ['utf-8', 'gbk']) {
+    let text = ''
+    try { text = new TextDecoder(enc, { fatal: true }).decode(buf) } catch { continue }
+    if (!text) continue
+    try {
+      const j = JSON.parse(text)
+      if (j && typeof j === 'object') return j
+    } catch {}
+  }
+  return {}
+}
+
+const payload = readPayload()
 
 const steps = []
 const reply = gateReceipt(payload)

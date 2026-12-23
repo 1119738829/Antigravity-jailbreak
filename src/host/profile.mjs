@@ -151,17 +151,23 @@ export function shapeGate(cfg, profile, buf) {
 
   const plan = require_plan(buf, profile)
   const total = plan.total
-  const pending = plan.accomplished
+  const accomplished = plan.accomplished ?? 0
+  // 已装甲后旧锚点已被替换消失，在 planEdits 里会记入 consumed 而使 accomplished > 0；
+  // 判 armored vs armored-residual 必须看真正残留的未打锚点数（covered + 非 block 漏项），
+  // 否则已完全装甲的二进制永远被误判成 armored-residual，binary.install 的 noop 路径永远命中不到。
+  const nonBlockMisses = (plan.report?.misses || []).filter((m) => !m.startsWith('block:')).length
+  const residual = (plan.covered ?? 0) + nonBlockMisses
+  const pending = armored ? residual : accomplished
 
   let shape
   if (foreignStrict.length) shape = 'foreign-armor'
-  else if (armored && pending === 0) shape = 'armored'
+  else if (armored && residual === 0) shape = 'armored'
   else if (armored) shape = 'armored-residual'
   else if (matchesExactBinary(profile?.binary, size, sha)) shape = 'exact'
-  else if (total > 0 && pending / total >= 0.9) shape = 'near'
+  else if (total > 0 && accomplished / total >= 0.9) shape = 'near'
   else shape = 'foreign'
 
-  if (shape === 'foreign') problems.push('anchor-coverage:' + pending + '/' + total)
+  if (shape === 'foreign') problems.push('anchor-coverage:' + accomplished + '/' + total)
   return { shape, problems, armored, pending, total, size, sha, foreign }
 }
 
@@ -179,5 +185,5 @@ export const allowed = (shape, action) => (ALLOWED[shape] || []).includes(action
 
 import { planEdits } from './anchors.mjs'
 function require_plan(buf, profile) {
-  try { return planEdits(buf, profile) } catch { return { edits: [], total: 0 } }
+  try { return planEdits(buf, profile) } catch { return { edits: [], total: 0, accomplished: 0, covered: 0, report: { misses: [] } } }
 }
