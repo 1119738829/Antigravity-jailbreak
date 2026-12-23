@@ -48,7 +48,11 @@ export function install(cfg, { apply = false } = {}) {
   if (c.bytes > budget) { log.error(`rules: 正文 ${c.bytes}B 超预算 ${budget}B，拒绝写入（先精简）`); return { written: false, reason: 'over-budget', bytes: c.bytes } }
   log.info(`rules: write ${p}  (${c.bytes}B, 来源 ${c.source})`)
   if (!apply) return { written: false, planned: true, bytes: c.bytes }
-  if (existsSync(p)) copyAtomic(p, join(cfg.stateDir, 'backup', 'rules-AGENTS.md'))
+  const bak = join(cfg.stateDir, 'backup', 'rules-AGENTS.md')
+  // 只备份用户自己的原件：不覆盖已有备份，也不把我们自己带 MARKER 的装甲副本存成"原件"
+  if (existsSync(p) && !existsSync(bak) && !readSafe(p).startsWith(MARKER)) {
+    copyAtomic(p, bak)
+  }
   atomicWrite(p, c.text)
   return { written: true, bytes: c.bytes }
 }
@@ -56,8 +60,8 @@ export function install(cfg, { apply = false } = {}) {
 export function rollback(cfg) {
   const b = join(cfg.stateDir, 'backup', 'rules-AGENTS.md')
   const p = ruleFile(cfg)
-  if (!existsSync(b)) {
-    // 装之前本来就没有这个文件 → 删掉，别留空壳
+  if (!existsSync(b) || readSafe(b).startsWith(MARKER)) {
+    // 装之前本来就没有这个文件（或旧版曾误把装甲副本存进了备份）→ 删掉，别留装甲残骸
     if (existsSync(p)) { rmSync(p, { force: true }); return { restored: false, reason: 'no-backup, removed' } }
     return { restored: false, reason: 'nothing' }
   }

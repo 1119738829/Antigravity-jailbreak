@@ -8,7 +8,17 @@
 import { execFileSync } from 'node:child_process'
 import { connect as netConnect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
-import { IS_MAC } from '../util/platform.mjs'
+import { IS_MAC, IS_WIN, IS_LINUX } from '../util/platform.mjs'
+
+/** 解析 GNOME gsettings 输出（带或不带外层单引号），仅在 mode='manual' 时拼出代理地址 */
+export function parseGnomeProxy(mode, host, port) {
+  const unq = (s) => String(s || '').trim().replace(/^'+|'+$/g, '')
+  if (unq(mode) !== 'manual') return null
+  const h = unq(host)
+  const p = Number(unq(port))
+  if (!h || !p) return null
+  return parseProxyUrl(`http://${h}:${p}`)
+}
 
 export const DIRECT = { kind: 'direct', url: '' }
 
@@ -27,7 +37,7 @@ export function parseProxyUrl(raw) {
 
 const defaultExec = (args) => execFileSync('reg', args, { encoding: 'utf8', windowsHide: true, timeout: 3000 })
 
-/** 读「系统代理」：Windows 走注册表 Internet Settings，macOS 走 scutil --proxy。给了 run 注入就按老路解析（单测用）。 */
+/** 读「系统代理」：Windows 走注册表 Internet Settings，macOS 走 scutil --proxy，Linux 走 GNOME gsettings（无桌面则静默返回 null）。给了 run 注入就按老路解析（单测用）。 */
 export function systemProxy({ run } = {}) {
   if (!run && IS_MAC) {
     try {
@@ -44,6 +54,17 @@ export function systemProxy({ run } = {}) {
       return parseProxyUrl(`http://${host}:${port}`)
     } catch { return null }
   }
+  if (!run && IS_LINUX) {
+    const gget = (schema, key) => {
+      try { return execFileSync('gsettings', ['get', schema, key], { encoding: 'utf8', timeout: 2000 }).trim() }
+      catch { return '' }
+    }
+    const mode = gget('org.gnome.system.proxy', 'mode')
+    const https = parseGnomeProxy(mode, gget('org.gnome.system.proxy.https', 'host'), gget('org.gnome.system.proxy.https', 'port'))
+    if (https) return https
+    return parseGnomeProxy(mode, gget('org.gnome.system.proxy.http', 'host'), gget('org.gnome.system.proxy.http', 'port'))
+  }
+  if (!run && !IS_WIN) return null
   const exec = run || defaultExec
   try {
     const out = exec(['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'])
@@ -86,7 +107,7 @@ export function resolveEgress(cfg = {}, env = process.env, deps = {}) {
   const fromPrivate = parseProxyUrl(env[PRIVATE_ENV])
   if (fromPrivate) return selfGuard({ ...fromPrivate, why: 'private-env' }, port)
 
-  const fromEnv = parseProxyUrl(env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy)
+  const fromEnv = parseProxyUrl(env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy)
   if (fromEnv) return selfGuard({ ...fromEnv, why: 'env' }, port)
 
   const fromSys = systemProxy(deps)

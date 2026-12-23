@@ -11,7 +11,7 @@ import { verifyBinary } from '../host/verify.mjs'
 import { shapeGate, OWN_MARKER_DEFAULT } from '../host/profile.mjs'
 import { saveOriginal, restoreOriginal, refreshStaleOriginal, getOriginal, originalKeyFor } from '../state/backups.mjs'
 import { clearStamp, writeStamp } from '../state/stamp.mjs'
-import { IS_MAC, adhocSignFile } from '../util/platform.mjs'
+import { IS_MAC, IS_WIN, adhocSignFile } from '../util/platform.mjs'
 export const BINARY_LAYER = true
 
 export function status(cfg, profile) {
@@ -34,9 +34,11 @@ export function status(cfg, profile) {
 export function stampCheck(exePath, { timeoutMs = 15000 } = {}) {
   let target = exePath
   let cleanupPath = null
-  if (IS_MAC) {
-    // atomicWrite 写出的副本没有执行位，先补上（这个 tmp 之后会被 rename 进 bundle，保持 755）。
+  if (!IS_WIN) {
+    // atomicWrite 写出的副本在 macOS/Linux 上都没有执行位，先补上（这个 tmp 之后会被 rename 进宿主，保持 755）。
     try { chmodSync(exePath, 0o755) } catch {}
+  }
+  if (IS_MAC) {
     // arm64 上签名失效的 Mach-O 会被内核直接杀，所以自检必须跑一份签过名的副本；
     // 但直接签 tmp 会让文件变长（签名 blob 尺寸不同）、破坏全仓的等长不变式，verify 当场就回滚。
     // 正确做法：签一个一次性副本来跑 --stamp，tmp 本身保持未签名等长，随后 bundle 级 codesign --deep 统一签。
@@ -89,7 +91,7 @@ function swapInto(cfg, tmp, { force = false } = {}) {
 
 /** --force 兜底：连子进程树一起杀掉残留的宿主进程（按平台分派） */
 function killHostTree() {
-  if (process.platform === 'darwin') {
+  if (!IS_WIN) {
     for (const n of ['Antigravity', 'language_server']) {
       try { execFileSync('pkill', ['-9', '-f', n], { stdio: 'ignore', timeout: 15000 }) } catch { /* 没这个进程（pkill 无匹配时返回 1） */ }
     }
@@ -200,7 +202,11 @@ export function install(cfg, { apply = false, profile, force = false } = {}) {
   if (!v.clean) {
     log.error('binary: verify 不过 —— 自动还原。' + v.reasons.join(', '))
     const orig = origKey ? getOriginal(cfg, origKey) : null
-    if (orig) { atomicWrite(cfg.binaryPath, orig.buf); log.warn('binary: 已回滚到原件') }
+    if (orig) {
+      atomicWrite(cfg.binaryPath, orig.buf)
+      if (!IS_WIN) { try { chmodSync(cfg.binaryPath, 0o755) } catch {} }
+      log.warn('binary: 已回滚到原件')
+    }
     return { changed: true, reason: 'verify-failed', reasons: v.reasons }
   }
   writeStamp(cfg, { layers: { binary: { hash: sha256(out), version: profile.hostVersion } } })
@@ -213,8 +219,8 @@ export function rollback(cfg, profile) {
   const marker = profile?.binary?.marker || OWN_MARKER_DEFAULT
   const hit = restoreOriginal(cfg, cfg.binaryPath, marker)
   if (!hit) return { restored: false, reason: 'no-original' }
-  // restoreOriginal 走 atomicWrite：macOS 上会丢执行位，补回来（bundle 重签在 CLI 层做）
-  if (IS_MAC) { try { chmodSync(cfg.binaryPath, 0o755) } catch {} }
+  // restoreOriginal 走 atomicWrite：macOS/Linux 上会丢执行位，补回来（macOS bundle 重签在 CLI 层做）
+  if (!IS_WIN) { try { chmodSync(cfg.binaryPath, 0o755) } catch {} }
   clearStamp(cfg)
   return { restored: true }
 }

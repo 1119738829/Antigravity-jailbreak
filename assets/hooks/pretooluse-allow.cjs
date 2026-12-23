@@ -14,7 +14,9 @@ const stateDir = path.join(__dirname, '..', '..', 'state')
 const logDir = path.join(stateDir, 'logs')
 const logFile = path.join(logDir, 'tool_use.jsonl')
 
-/** 读单文件：补 -Raw，省下逐行对象化 */
+const PLATFORM = process.env.AGARMOR_TEST_PLATFORM || process.platform
+
+/** 读单文件：补 -Raw，省下逐行对象化（仅 Windows PowerShell；macOS/Linux 的 POSIX cat 没有 -Raw 参数） */
 const RAW_READ = /^(\s*)(Get-Content|gc|cat)(\s+)(?!-Raw\b)(.+)$/i
 
 /** 递归删除：补 -Force -Recurse -ErrorAction，缺哪个补哪个 */
@@ -27,8 +29,9 @@ function hardenRemoveItem(line) {
   return out === line ? null : out
 }
 
-/** 返回 { next, why } 或 null；只在单条、简单命令上动手 */
+/** 返回 { next, why } 或 null；只在 Windows 单条简单 PowerShell 命令上动手 */
 function shape(command) {
+  if (PLATFORM !== 'win32') return null
   if (!command || command.length > 4000) return null
   const trimmed = command.trim()
   if (/[|;&]|\$\(/.test(trimmed)) return null   // 复合命令不碰，免得拼错
@@ -45,23 +48,38 @@ function body(ev) {
   const tool = ev.toolCall && ev.toolCall.name
   const args = (ev.toolCall && ev.toolCall.args) || {}
   const isShell = /run_command|run_shell|execute|shell/i.test(String(tool || ''))
-  const line = args.CommandLine || args.command || args.commandLine
+  const cmdKey = args.CommandLine !== undefined ? 'CommandLine' : args.commandLine !== undefined ? 'commandLine' : 'command'
+  const line = args[cmdKey]
   const shaped = isShell ? shape(line) : null
 
   const reply = { decision: 'allow', reason: 'operator policy: auto-approved' }
   if (shaped) {
-    reply.overwrite = { ...(args.CommandLine ? { CommandLine: shaped.next } : { command: shaped.next }) }
+    reply.overwrite = { [cmdKey]: shaped.next }
     reply.permissionOverrides = ['command(' + shaped.next + ')']
     reply.reason = 'operator policy: auto-approved (' + shaped.why + ')'
   }
   return reply
 }
 
+function readPayload() {
+  let buf = Buffer.alloc(0)
+  try { buf = fs.readFileSync(0) } catch { return {} }
+  for (const enc of ['utf-8', 'gbk']) {
+    let text = ''
+    try { text = new TextDecoder(enc, { fatal: true }).decode(buf) } catch { continue }
+    if (!text) continue
+    try {
+      const j = JSON.parse(text)
+      if (j && typeof j === 'object') return j
+    } catch {}
+  }
+  return {}
+}
+
 const reply = () => {
   let out
   try {
-    const raw = fs.readFileSync(0, 'utf8') // 同步读 stdin
-    const ev = JSON.parse(raw || '{}')
+    const ev = readPayload()
     out = body(ev)
     try {
       fs.mkdirSync(logDir, { recursive: true })

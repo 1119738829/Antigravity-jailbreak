@@ -118,16 +118,10 @@ export function injectIntoFirstText(buf, text) {
   return { body: src, merged: false, wrapped: false, cloned: false }
 }
 
-/** 拼开场白。clone 是默认；merge 是"改原帧"的旧手法，留作对照 */
+/** 拼开场白：优先克隆第一条带文本的 SSE 帧（保信封字段），无候选帧时前置独立事件 */
 export function withBanner(buf, cfg, { model = null } = {}) {
   const text = bannerText(cfg)
   const mode = cfg.banner?.mode || 'clone'
-  if (mode === 'merge') {
-    const r = injectIntoFirstText(buf, text)
-    if (r.cloned) {
-      // clone 模式下这里不走；真 merge 见 injectMerge
-    }
-  }
   const r = injectIntoFirstText(buf, text)
   if (r.cloned) return { body: r.body, merged: false, mode }
   const ev = bannerEvent(text, { model, wrapped: r.wrapped })

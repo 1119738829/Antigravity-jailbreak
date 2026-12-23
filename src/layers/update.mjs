@@ -7,9 +7,10 @@
 import { cpSync, existsSync, rmSync, unlinkSync, chmodSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
-import { atomicWrite, copyAtomic, readText } from '../util/fs.mjs'
+import { atomicWrite, copyAtomic, readText, sha256 } from '../util/fs.mjs'
+import { globalBackupDir } from '../state/backups.mjs'
 import { log } from '../util/log.mjs'
-import { IS_MAC, IS_WIN, HOME } from '../util/platform.mjs'
+import { IS_MAC, IS_WIN, IS_LINUX, HOME } from '../util/platform.mjs'
 
 export const FROZEN_URL = 'http://127.0.0.1:1/manifest/'
 const FROZEN_RE = /^url:\s*http:\/\/127\.0\.0\.1/m
@@ -24,17 +25,36 @@ export const ymlPath = (cfg) => {
   return cands.find((p) => existsSync(p)) || cands[0]
 }
 const pristinePath = (cfg) => join(cfg.stateDir, 'update-freeze-PRISTINE', 'app-update.yml.orig')
+/** 用户级全局快照：跨版本解压新目录安装/卸载时仍能找回该宿主的出厂 app-update.yml */
+export const globalPristinePath = (cfg) => join(
+  globalBackupDir(),
+  'update-pristine',
+  sha256(Buffer.from(ymlPath(cfg).toLowerCase())).slice(0, 16) + '.yml.orig',
+)
+const siblingPristinePath = (cfg) => ymlPath(cfg) + '.armor-orig'
+
+function findPristine(cfg) {
+  for (const p of [pristinePath(cfg), globalPristinePath(cfg), siblingPristinePath(cfg)]) {
+    if (!existsSync(p)) continue
+    try {
+      if (!FROZEN_RE.test(readText(p))) return p
+    } catch {}
+  }
+  return null
+}
 const pendingDir = (cfg) => IS_MAC
   ? join(HOME, 'Library', 'Caches', 'com.google.antigravity.ShipIt', 'pending')
-  : join(process.env.LOCALAPPDATA || '', 'antigravity-updater', 'pending')
-const hostsPath = () => IS_MAC ? '/etc/hosts' : join(process.env.WINDIR || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts')
+  : IS_LINUX
+    ? join(process.env.XDG_CACHE_HOME || join(HOME, '.cache'), 'antigravity-updater', 'pending')
+    : join(process.env.LOCALAPPDATA || '', 'antigravity-updater', 'pending')
+const hostsPath = () => (!IS_WIN) ? '/etc/hosts' : join(process.env.WINDIR || 'C:\\Windows', 'System32', 'drivers', 'etc', 'hosts')
 
 export function status(cfg) {
   const p = ymlPath(cfg)
   if (!existsSync(p)) return { layer: 'update', pending: 0, frozen: null, notes: ['yml-missing'] }
   const t = readText(p)
   const frozen = FROZEN_RE.test(t)
-  const hasPristine = existsSync(pristinePath(cfg))
+  const hasPristine = Boolean(findPristine(cfg))
   const want = cfg.freeze?.enabled !== false
   const notes = []
   if (frozen) notes.push('frozen')
@@ -44,21 +64,15 @@ export function status(cfg) {
 }
 
 function setReadonly(p, ro) {
-  if (IS_MAC) {
+  if (!IS_WIN) {
     try { chmodSync(p, ro ? 0o444 : 0o644); return true } catch { return false }
   }
   try {
-    const fs = require_fs()
     // Windows: 用一遍属性切换（node 没有 chmod 只读语义，只能靠 attrib）
-    fs.execFileSync('attrib', [ro ? '+R' : '-R', p], { stdio: 'ignore', windowsHide: true })
+    execFileSync('attrib', [ro ? '+R' : '-R', p], { stdio: 'ignore', windowsHide: true })
     return true
   } catch { return false }
 }
-
-function require_fs() {
-  return { execFileSync: execFileSyncRef }
-}
-import { execFileSync as execFileSyncRef } from 'node:child_process'
 
 export function freeze(cfg, { apply = false, withHosts = false, withAcl = false } = {}) {
   const p = ymlPath(cfg)
@@ -68,12 +82,24 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
   const orig = readText(p)
   const alreadyFrozen = FROZEN_RE.test(orig)
 
-  // PRISTINE：只在「未冻结态」且还没有快照时建立，一旦建立永不覆盖
+  // PRISTINE：只在「未冻结态」且还没有快照时建立，一旦建立永不覆盖；同时写入用户级全局库供跨目录升级复用
   const pr = pristinePath(cfg)
-  if (!existsSync(pr)) {
+  const gpr = globalPristinePath(cfg)
+  const found = findPristine(cfg)
+  if (!found) {
     if (alreadyFrozen) log.warn('update: yml 已是冻结态，无法判定出厂原文，跳过 PRISTINE 建立')
-    else { log.info('update: 建立出厂快照 ' + pr); if (apply) copyAtomic(p, pr) }
-  } else log.info('update: 出厂快照已存在（解冻权威源不变）')
+    else {
+      log.info('update: 建立出厂快照 ' + pr)
+      if (apply) {
+        copyAtomic(p, pr)
+        try { copyAtomic(p, gpr) } catch {}
+      }
+    }
+  } else {
+    if (apply && !existsSync(pr)) { try { copyAtomic(found, pr) } catch {} }
+    if (apply && !existsSync(gpr)) { try { copyAtomic(found, gpr) } catch {} }
+    log.info('update: 出厂快照已存在（解冻权威源不变）')
+  }
 
   const next = orig.replace(/^url:.*$/m, 'url: ' + FROZEN_URL)
   const finalText = next === orig && !/^url:/m.test(orig) ? orig.trimEnd() + '\nurl: ' + FROZEN_URL + '\n' : next
@@ -153,8 +179,16 @@ function allowWrite(file) {
 
 export function unfreeze(cfg, { apply = false } = {}) {
   const p = ymlPath(cfg)
-  const pr = pristinePath(cfg)
-  if (!existsSync(pr)) return { ok: false, reason: 'no-pristine' }
+  const pr = findPristine(cfg)
+  if (!pr) {
+    // 即使缺少出厂快照，也必须清掉只读/ACL/hosts 锁，避免卸载后残留不可写锁
+    if (apply && existsSync(p)) {
+      setReadonly(p, false)
+      allowWrite(p)
+      unblockUpdateHost({ apply })
+    }
+    return { ok: false, reason: 'no-pristine' }
+  }
   log.info('update: 解冻 -> 还原出厂原文')
   if (!apply) return { ok: true, planned: true }
   setReadonly(p, false)
@@ -173,4 +207,5 @@ function copyAtomicDir(src, dst) {
 
 export function clearPristine(cfg) {
   try { unlinkSync(pristinePath(cfg)) } catch {}
+  try { unlinkSync(globalPristinePath(cfg)) } catch {}
 }

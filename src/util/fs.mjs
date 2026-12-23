@@ -11,10 +11,13 @@ export const sha16 = (buf) => sha256(buf).slice(0, 16)
 
 export function ensureDir(p) { mkdirSync(p, { recursive: true }); return p }
 
+let tmpSeq = 0
+const tmpPathFor = (p) => join(dirname(p), `.${process.pid}.${Date.now()}.${++tmpSeq}.tmp`)
+
 /** 原子写：临时文件 + rename（同目录，避免跨卷） */
 export function atomicWrite(p, data) {
   ensureDir(dirname(p))
-  const tmp = join(dirname(p), `.${process.pid}.${Date.now()}.tmp`)
+  const tmp = tmpPathFor(p)
   writeFileSync(tmp, data)
   try { renameSync(tmp, p) } catch (e) { try { rmSync(tmp, { force: true }) } catch {} ; throw e }
   return p
@@ -30,9 +33,9 @@ export function writeJson(p, obj) { return atomicWrite(p, JSON.stringify(obj, nu
 
 export function copyAtomic(src, dst) {
   ensureDir(dirname(dst))
-  const tmp = join(dirname(dst), `.${process.pid}.${Date.now()}.tmp`)
+  const tmp = tmpPathFor(dst)
   copyFileSync(src, tmp)
-  renameSync(tmp, dst)
+  try { renameSync(tmp, dst) } catch (e) { try { rmSync(tmp, { force: true }) } catch {} ; throw e }
   return dst
 }
 

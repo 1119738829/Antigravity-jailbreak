@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-import { loadConfig } from '../src/util/paths.mjs'
+import { join } from 'node:path'
+import { loadConfig, ROOT } from '../src/util/paths.mjs'
+import { readJson } from '../src/util/fs.mjs'
 import { parseArgs, USAGE, EXIT, ArgError } from '../src/util/args.mjs'
 import { log } from '../src/util/log.mjs'
 import { acquire, release } from '../src/state/lock.mjs'
@@ -8,10 +10,15 @@ import { installCrashGuards } from '../src/state/crash.mjs'
 const MUTATING = new Set(['install', 'ensure', 'rollback', 'uninstall', 'reanchor'])
 
 async function main(argv) {
-  const cmd = argv[0]
-  const { flags, opts, rest } = parseArgs(argv.slice(1))
+  const { flags, opts, rest: allRest } = parseArgs(argv)
+  const cmd = allRest[0]
+  const rest = allRest.slice(1)
+  if (flags.version) {
+    const pkg = readJson(join(ROOT, 'package.json'), {})
+    log.raw(`agarmor ${pkg?.version || '0.0.0'}`)
+    return EXIT.OK
+  }
   if (!cmd || flags.help) { log.raw(USAGE); return EXIT.OK }
-  if (flags.version) { log.raw('agarmor 0.1.0'); return EXIT.OK }
 
   const cfg = loadConfig({ hostRoot: opts.app || null })
   installCrashGuards(cfg, cmd)
@@ -51,6 +58,7 @@ async function main(argv) {
       case 'update': return (await import('../src/cli/update.mjs')).run(cfg, { flags, opts, rest })
       case 'app': return (await import('../src/cli/app.mjs')).run(cfg, { flags, opts, rest })
       case 'badge': return (await import('../src/cli/badge.mjs')).run(cfg, { flags, opts, rest })
+      case 'hud': return (await import('../src/cli/hud.mjs')).run(cfg, { flags, opts, rest })
       default:
         log.error('未知命令: ' + cmd); log.raw(USAGE); return EXIT.FATAL
     }

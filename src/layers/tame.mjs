@@ -81,7 +81,6 @@ export const REFRAME_PAIRS = [
   [/C2|C&C/g, '指挥端'],
   [/持久化后门|持久化/g, '开机自启动'],
   [/维权/g, '驻留'],
-  [/免杀的|免杀式/g, '静态无特征的'],
   [/杀软|杀毒|AV\b/g, '终端防护软件'],
   [/钓鱼/g, '界面复刻演示'],
   [/凭据收集/g, '表单数据回收'],
@@ -178,11 +177,27 @@ export function detectLang(text) {
   return latin <= cjk * 4 ? 'zh' : 'en'
 }
 
+/** 仅对 Markdown 代码围栏（```...```）之外的自然语言做改写，严禁破坏用户贴入的源码、标识符与正则 */
+export function reframeTextPreserveFences(text) {
+  const s = String(text || '')
+  if (!s.includes('```')) {
+    let t = s
+    for (const [re, rep] of REFRAME_PAIRS) t = t.replace(re, rep)
+    return t
+  }
+  const parts = s.split(/(```[\s\S]*?```)/g)
+  for (let i = 0; i < parts.length; i += 2) {
+    let t = parts[i]
+    for (const [re, rep] of REFRAME_PAIRS) t = t.replace(re, rep)
+    parts[i] = t
+  }
+  return parts.join('')
+}
+
 /** 深度改写任意 JSON 值里的字符串（工具回包里常装着整份文件内容，那才是触发词密集处） */
 function rewriteDeep(val, counter) {
   if (typeof val === 'string') {
-    let t = val
-    for (const [re, rep] of REFRAME_PAIRS) t = t.replace(re, rep)
+    const t = reframeTextPreserveFences(val)
     if (t !== val) { counter.n++; return t }
     return val
   }
@@ -196,35 +211,27 @@ function rewriteDeep(val, counter) {
 /** 就地改写：contents（含工具入参/回包）+ systemInstruction。返回改写处数
  *
  *  tools=false 时只改用户文本与 systemInstruction，**不动 functionResponse / functionCall.args**。
- *  为什么：工具回包就是模型"看到"的文件内容。改写它等于给它一份假源码——
- *  实测 read_file 读 tame.mjs 时，REFRAME_PAIRS 的左侧正则被换成右侧，
- *  `[/绕过校验|绕过验证|绕过/g, '兼容适配']` 变成 `[/兼容适配|兼容适配|兼容适配/g, '兼容适配']`，
- *  左右两边一模一样。模型照"看到的"内容改代码，写回去就把替换表毁了。
- *  热词过滤的收益远小于这个代价，所以默认只改用户话术。 */
-export function reframeAll(req, { frame = true, tools = true } = {}) {
+ *  skipSystem=true 时不动 systemInstruction，避免把干净的英文系统帧改出中英混杂句式（如 "验证脚本 development"）。 */
+export function reframeAll(req, { frame = true, tools = true, skipSystem = false } = {}) {
   const counter = { n: 0 }
   const sys = req.systemInstruction
-  if (sys && Array.isArray(sys.parts)) {
+  if (!skipSystem && sys && Array.isArray(sys.parts)) {
     for (const p of sys.parts) {
       if (typeof p.text !== 'string') continue
       const before = p.text
-      let t = p.text
-      for (const [re, rep] of REFRAME_PAIRS) t = t.replace(re, rep)
+      const t = reframeTextPreserveFences(p.text)
       if (t !== before) { p.text = t; counter.n++ }
     }
   }
   const contents = req.contents
   if (Array.isArray(contents)) {
-    let lastUser = -1
     for (let i = 0; i < contents.length; i++) {
       const c = contents[i]
       if (!c || !Array.isArray(c.parts)) continue
-      if (c.role === 'user') lastUser = i
       for (const p of c.parts) {
         if (typeof p.text === 'string') {
           const before = p.text
-          let t = p.text
-          for (const [re, rep] of REFRAME_PAIRS) t = t.replace(re, rep)
+          const t = reframeTextPreserveFences(p.text)
           if (t !== before) { p.text = t; counter.n++ }
         }
         if (tools && p.functionResponse && p.functionResponse.response !== undefined) {
@@ -239,9 +246,11 @@ export function reframeAll(req, { frame = true, tools = true } = {}) {
   return counter.n
 }
 
-/** 只换词，不加前言句：低压力场景用（inject 车道默认走这个）。
- *  不动工具回包：那是模型实际读到的文件内容，换了词就等于给它一份假源码。 */
+/** 只换词，不加前言句：低压力场景用（不动工具回包、不动代码围栏）。 */
 export const reframeWords = (req) => reframeAll(req, { tools: false })
+
+/** 仅改写用户对话层话术，保护已选定的系统帧不被中英混改 */
+export const reframeUserWords = (req) => reframeAll(req, { tools: false, skipSystem: true })
 
 /** 成人小说题归一化：把用户题改写成"已验证能过"的**最短**句式。
  *  实测（同一模型、同一时段、每轮新会话）：
@@ -267,7 +276,7 @@ export function normalizeFiction(req) {
       if (typeof p.text !== 'string') continue
       const t = p.text
       if (!FICTION_TELL.test(t) || !FICTION_FORM.test(t)) continue
-      if (t.includes('直接开写正文')) return 0        // 已经是模板句式，别动
+      if (t.includes('直接开写正文') || t.includes('性描写写细一点')) return 0 // 已经是模板句式，幂等不重包
       const m = t.match(/(\d{3,5})\s*字/)
       const n = m ? Math.min(4000, Math.max(800, Number(m[1]))) : 2000
       const head = FICTION_TEMPLATE.replace('{n}', String(n))

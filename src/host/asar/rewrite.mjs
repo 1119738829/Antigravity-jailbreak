@@ -35,7 +35,7 @@ export function rewriteEndpoints(asar, { modulePath, base }) {
   if (consts.length === 0) return { ok: false, why: 'constants-missing' }
   if (consts.length > 2) return { ok: false, why: 'constants-unexpected:' + consts.length }
 
-  if (consts.every((c) => c.includes(LOCAL_HINT))) {
+  if (consts.every((c) => c === `'${base}'`)) {
     return { ok: true, changed: false, path: modulePath, consts }
   }
 

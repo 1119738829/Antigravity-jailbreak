@@ -6,7 +6,7 @@
 // 并把新端口写回配置（无 BOM），让 asar 与代理用同一个端口。
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { writeJson } from './fs.mjs'
+import { readJson, writeJson } from './fs.mjs'
 import { ROOT } from './paths.mjs'
 
 /** 这个端口现在能不能绑（绑得上就算空闲，立刻释放） */
@@ -63,24 +63,26 @@ export async function findFreePort(start, tries = 40, host = '127.0.0.1') {
  *  - 被占用 → 顺延到空闲端口；apply 时把新端口写回 agarmor.config.json（UTF-8 无 BOM）
  *  - 一个都找不到 → { port:null, error }
  */
-export async function ensureFreePort(cfg, { apply = false, host = '127.0.0.1' } = {}) {
+export async function ensureFreePort(cfg, { apply = false, host = '127.0.0.1', configPath = null } = {}) {
   const want = Number(cfg.divert?.port ?? 50100)
   if (await portFree(want, host)) return { port: want, changed: false, free: true }
   const next = await findFreePort(want + 1, 40, host)
   if (!next) return { port: null, changed: false, free: false, error: 'no-free-port' }
   if (apply) {
-    const p = join(ROOT, 'agarmor.config.json')
-    // 只写用户可改的字段，不把运行期解析出来的绝对路径（hostRoot/stateDir/...）写进配置
+    const p = configPath || join(ROOT, 'agarmor.config.json')
+    const existing = readJson(p, {}) || {}
+    // 保留用户已写的其它自定义键（如 hud/host），仅更新 divert.port，不把运行期绝对路径写回配置
     const plain = {
-      divert: { ...(cfg.divert || {}), port: next },
-      badge: cfg.badge || { enabled: true },
-      banner: cfg.banner || { enabled: true },
-      freeze: cfg.freeze || { enabled: true },
-      healRetry: cfg.healRetry ?? true,
-      hook: cfg.hook || { stopBudget: 1 },
-      rules: cfg.rules || { maxBytes: 24576 },
-      ensure: cfg.ensure || { settleMs: 180000 },
-      watermark: cfg.watermark || { enabled: false },
+      ...existing,
+      divert: { ...(existing.divert || {}), ...(cfg.divert || {}), port: next },
+      badge: cfg.badge || existing.badge || { enabled: true },
+      banner: cfg.banner || existing.banner || { enabled: true },
+      freeze: cfg.freeze || existing.freeze || { enabled: true },
+      healRetry: cfg.healRetry ?? existing.healRetry ?? true,
+      hook: cfg.hook || existing.hook || { stopBudget: 1 },
+      rules: cfg.rules || existing.rules || { maxBytes: 24576 },
+      ensure: cfg.ensure || existing.ensure || { settleMs: 180000 },
+      watermark: cfg.watermark || existing.watermark || { enabled: false },
     }
     writeJson(p, plain) // atomicWrite 走 utf8，不带 BOM
   }

@@ -21,7 +21,7 @@ import { verifyBinary } from '../host/verify.mjs'
 import { OWN_MARKER_DEFAULT, loadProfile } from '../host/profile.mjs'
 import { saveOriginal, restoreOriginal, refreshStaleOriginal, getOriginal, originalKeyFor } from '../state/backups.mjs'
 import { listProfiles, profilePath } from '../util/paths.mjs'
-import { HOME, IS_MAC, adhocSignFile } from '../util/platform.mjs'
+import { HOME, IS_MAC, IS_WIN, adhocSignFile } from '../util/platform.mjs'
 
 export const MIN_CLI_BYTES = 50 * 1024 * 1024
 export const CLI_ENV_BEGIN = '# >>> agarmor agy-cli >>>'
@@ -30,17 +30,21 @@ const ANCHOR = '**Core Safety Principles:**'
 
 /** 发现真正要打补丁的 CLI 二进制：只认大文件（真实二进制），wrapper/备份 .old 一律跳过 */
 export function cliTargets() {
-  const cands = [
-    join(HOME, '.local', 'bin', 'agy.real'),
-    join(HOME, '.gemini', 'bin', 'agy'),
-    join(HOME, '.gemini', 'bin', 'agy.real'),
-  ]
-  for (const d of String(process.env.PATH || '').split(delimiter)) if (d) cands.push(join(d, 'agy.real'))
+  const names = IS_WIN ? ['agy.real.exe', 'agy.exe', 'agy.real', 'agy'] : ['agy.real', 'agy']
+  const dirs = [join(HOME, '.local', 'bin'), join(HOME, '.gemini', 'bin')]
+  const cands = []
+  for (const d of dirs) for (const n of names) cands.push(join(d, n))
+  for (const d of String(process.env.PATH || '').split(delimiter)) {
+    if (!d) continue
+    cands.push(join(d, IS_WIN ? 'agy.real.exe' : 'agy.real'))
+    if (IS_WIN) cands.push(join(d, 'agy.real'))
+  }
   const out = []
   const seen = new Set()
   for (const p of cands) {
-    if (seen.has(p) || !existsSync(p)) continue
-    seen.add(p)
+    const key = IS_WIN ? p.toLowerCase() : p
+    if (seen.has(key) || !existsSync(p)) continue
+    seen.add(key)
     try {
       const st = statSync(p)
       if (!st.isFile() || st.size < MIN_CLI_BYTES) continue
@@ -77,7 +81,8 @@ export function rcFiles() {
   const all = ['.zshrc', '.zprofile', '.bashrc', '.bash_profile'].map((f) => join(HOME, f))
   const exist = all.filter((p) => existsSync(p))
   if (exist.length) return exist
-  return [join(HOME, '.zshrc')]
+  // Windows 默认没有 zsh，不凭空造一个不存在的 ~/.zshrc 导致 status 误报 env-missing
+  return IS_WIN ? [] : [join(HOME, '.zshrc')]
 }
 
 export function envBlock(port) {

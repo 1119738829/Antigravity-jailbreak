@@ -7,6 +7,8 @@ import { basename, dirname, join } from 'node:path'
 
 export const IS_MAC = process.platform === 'darwin'
 export const IS_WIN = process.platform === 'win32'
+export const IS_LINUX = process.platform === 'linux'
+export const IS_POSIX = !IS_WIN
 export const HOME = homedir()
 
 /** 'Antigravity.exe' -> 'Antigravity'（macOS 进程名没有 .exe 后缀） */
