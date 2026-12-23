@@ -13,7 +13,7 @@ async function main(argv) {
   if (!cmd || flags.help) { log.raw(USAGE); return EXIT.OK }
   if (flags.version) { log.raw('agarmor 0.1.0'); return EXIT.OK }
 
-  const cfg = loadConfig()
+  const cfg = loadConfig({ hostRoot: opts.app || null })
   installCrashGuards(cfg, cmd)
 
   let releaseLock = null

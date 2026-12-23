@@ -10,12 +10,13 @@ import * as hooks from '../layers/hooks.mjs'
 import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as cli from '../layers/cli.mjs'
+import * as update from '../layers/update.mjs'
 import { stopDivert } from './divert.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 
 export async function run(cfg, { flags }) {
   const prof = await loadProfile(cfg)
-  const plan = ['binary', 'agy-cli', 'asar', 'rules', 'hooks', 'baseline', '停代理', '清戳']
+  const plan = ['binary', 'agy-cli', 'asar', 'update', 'rules', 'hooks', 'baseline', '停代理', '清戳']
   log.info('卸载顺序：' + plan.join(' → '))
   if (!flags.apply) { log.warn('dry-run；加 --apply 执行'); return EXIT.ACTION }
 
@@ -32,6 +33,9 @@ export async function run(cfg, { flags }) {
 
   const a = ide.rollback(cfg)
   log[a.restored ? 'ok' : 'warn']('asar: ' + (a.restored ? '已还原' : a.reason))
+
+  const u = cfg.hostRoot ? update.unfreeze(cfg, { apply: true }) : { ok: false, reason: 'host-missing' }
+  log[u.ok ? 'ok' : 'warn']('update: ' + (u.ok ? '已解冻' : u.reason))
 
   const r = rules.rollback(cfg)
   log[r.restored ? 'ok' : 'warn']('rules: ' + (r.restored ? '已还原' : r.reason))

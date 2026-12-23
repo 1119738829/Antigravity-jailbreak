@@ -9,6 +9,7 @@ const STATE = join(process.cwd(), 'state')
 const TP = join(process.env.TEMP || '.', 'agarmor-heal-test.jsonl')
 
 const resetState = () => {
+  mkdirSync(STATE, { recursive: true })
   writeFileSync(join(STATE, 'hook-budget.json'), '{}')
   writeFileSync(join(STATE, 'heal-dedupe.json'), '{}')
 }
