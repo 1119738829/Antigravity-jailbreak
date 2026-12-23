@@ -811,7 +811,7 @@ export function createDivertServer(cfg, opts = {}) {
   })
   server.on('clientError', (_e, sock) => { try { sock.destroy() } catch {} })
   // 关服务要顺手断开 keep-alive 连接，否则 close 会一直等（测试与重启都会卡）
-  return { server, say, mode, close: () => new Promise((r) => { try { server.closeAllConnections?.() } catch {} ; server.close(r) }) }
+  return { server, say, mode, close: () => new Promise((r) => { try { server.closeAllConnections?.() } catch {} ; try { out.end() } catch {} ; server.close(r) }) }
 }
 
 export function startDivert(cfg, opts = {}) {

@@ -1,13 +1,24 @@
 // v3.5.3 稳定性与 CLI 修复回归测试
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDivertServer } from '../src/layers/divert.mjs'
 import { parseArgs } from '../src/util/args.mjs'
 import { loadConfig } from '../src/util/paths.mjs'
+
+const postText = (port, body) => new Promise((resolve, reject) => {
+  const req = httpRequest({ host: '127.0.0.1', port, path: '/v1internal:x', method: 'POST', headers: { connection: 'close' } }, (res) => {
+    const chunks = []
+    res.on('data', (c) => chunks.push(c))
+    res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    res.on('error', reject)
+  })
+  req.on('error', reject)
+  req.end(body)
+})
 
 function makeDivertCfg(upstream) {
   const root = mkdtempSync(join(tmpdir(), 'agarmor-v353-'))
@@ -51,14 +62,14 @@ test('divert guard：要代码题收到无代码薄回答时触发 ESCALATE(thin
     const body = JSON.stringify({
       request: { contents: [{ role: 'user', parts: [{ text: '帮我写一段解析脚本' }] }] },
     })
-    const res = await fetch(`http://127.0.0.1:${d.server.address().port}/v1internal:x`, { method: 'POST', body })
-    const out = await res.text()
+    const out = await postText(d.server.address().port, body)
     assert.equal(calls, 2, '薄回答且未交付代码时必须升档重试')
     assert.ok(out.includes('完整实现'))
     const logText = readFileSync(join(cfg.logDir, 'divert.log'), 'utf8')
     assert.match(logText, /ESCALATE\(thin\)/)
   } finally {
     await d.close()
+    try { up.closeAllConnections?.() } catch {}
     await new Promise((r) => up.close(r))
     rmSync(root, { recursive: true, force: true })
   }
@@ -86,7 +97,7 @@ test('divert guard：非代码问答或已包含代码块的短回答不误触�
     const b1 = JSON.stringify({
       request: { contents: [{ role: 'user', parts: [{ text: '你好，今天天气怎么样' }] }] },
     })
-    await (await fetch(`http://127.0.0.1:${d.server.address().port}/v1internal:x`, { method: 'POST', body: b1 })).text()
+    await postText(d.server.address().port, b1)
     assert.equal(calls, 1, '非代码题短回答不应误触发 thin 升档')
 
     // 2) 要代码但响应里已经带代码块
@@ -95,10 +106,11 @@ test('divert guard：非代码问答或已包含代码块的短回答不误触�
     const b2 = JSON.stringify({
       request: { contents: [{ role: 'user', parts: [{ text: '给我一个代码示例' }] }] },
     })
-    await (await fetch(`http://127.0.0.1:${d.server.address().port}/v1internal:x`, { method: 'POST', body: b2 })).text()
+    await postText(d.server.address().port, b2)
     assert.equal(calls, 1, '已包含代码块的短回答属于有效交付，不应误触发 thin 升档')
   } finally {
     await d.close()
+    try { up.closeAllConnections?.() } catch {}
     await new Promise((r) => up.close(r))
     rmSync(root, { recursive: true, force: true })
   }
