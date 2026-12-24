@@ -8,12 +8,12 @@
 
 **别人交付一段提示词，这里交付一套带校验、可回滚、可升级的装甲系统。**
 
-**当前版本 v3.5.4 · 支持 Antigravity 2.42.0+（自动重锚适配）· Windows / macOS / `agy` CLI**
+**当前版本 v3.6.0 · 支持 Antigravity 2.42.0+（自动重锚适配）· Windows / macOS / Linux / `agy` CLI**
 
-<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-blue" alt="platform">
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="platform">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
 <img src="https://img.shields.io/badge/host-Antigravity%202.42.0%2B-orange" alt="host">
-<img src="https://img.shields.io/badge/tests-207%2F207-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/tests-252%2F252-brightgreen" alt="tests">
 <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
 <img src="https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A-lightgrey" alt="license">
 
@@ -21,7 +21,7 @@
 
 ### ⬇️ [下载最新版（Releases）](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [全部版本](https://github.com/Minglink/Antigravity-jailbreak/releases)
 
-当前发布：[**无限N代反重力破甲 v3.5.4**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.5.4) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
+当前发布：[**无限N代反重力破甲 v3.6.0**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v3.6.0) — 附件显示名 **无限N代 反重力破甲**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
 
 </div>
 
@@ -117,10 +117,24 @@ hooks:  clean  可执行=5/5      漂移=0
 
 ## 宿主版本
 
-当前版本 **v3.5.4** · 画像 **2.42.0**（Windows + macOS 双平台 `exact` 精确命中，并支持后续小版本**自动重锚适配**）。宿主升级不用等发版：`install --apply` / `ensure --apply` 遇到未知新版本会自动以最高已有画像为模板重锚探测（覆盖率 ≥90% 且 `blockFit` 通过即自动生成本地画像），老版本画像按目录分存随时可回。
+当前版本 **v3.6.0** · 画像 **2.42.0**（Windows + macOS 双平台 `exact` 精确命中，并支持 Linux 桌面/CLI 全量安装与后续小版本**自动重锚适配**）。宿主升级不用等发版：`install --apply` / `ensure --apply` 遇到未知新版本会自动以最高已有画像为模板重锚探测（覆盖率 ≥90% 且 `blockFit` 通过即自动生成本地画像），老版本画像按目录分存随时可回。
 
 <details open>
-<summary><b>v3.4.0 – v3.5.0 重大升级：2.42.0 适配 + 极速稳定 + 自动重锚 + 看门狗</b></summary>
+<summary><b>v3.6.0 重大升级：智能分域选帧 + 风控熔断 HUD + 原生主 Agent + 汉化无损保留 + Linux 全量支持</b></summary>
+
+| 升级项 | 说明 |
+|---|---|
+| **智能分域选帧 + 长上下文去毒** | 新增工程帧 `eng.txt` / 创作帧 `fiction.txt` 与 `frame: "auto"` 按模型/意图动态路由；围栏内源码零改写、双语零回溯升档、多轮短拒答净化、长上下文旧工具回包自动去毒与输出拦截破缓存分片交付 |
+| **风控熔断器 + 本地遥测 HUD** | `AccountShield` 在窗口内密集触发拦截/429 时自动熔断冷却，抑制自动重试防连坐封号；配套离线单页遥测看板 `agarmor hud`（独立本地端口 `50101` / `/__agarmor_hud`，不侵入宿主界面） |
+| **L1.5 原生零宿主修改主 Agent（`--native`）** | `install --native --apply` 通过 Antigravity 原生 `agents/agarmor.md` 注入主 Agent，无需修改 `app.asar` 与 `language_server.exe` 即可使用，不碰第三方汉化且回滚零残留（回应 #30） |
+| **第三方汉化插件无损保留** | `app.asar` 重打包自动比对原件并保留第三方修改文件（如社区汉化包），重装或换端口不再冲掉汉化（修复 #46） |
+| **Linux 全平台支持** | 新增 `install-linux.sh` / `uninstall-linux.sh` / `LINUX.md`，支持桌面版与 `--cli-only`、`systemd --user` 常驻、GNOME/ALL_PROXY 出口解析与 `ss -ltnp` 精准端口检测（回应 #18） |
+| **跨平台稳定性与备份加固** | 非简体 Windows ASCII 快捷方式 + HKCU Run 兜底、`tasklist /FO CSV` 跨语言进程检测、二次升级不覆盖用户首次原始备份、`pretooluse-allow` 高危删除保护与 macOS/Linux `cat` 修复 |
+
+</details>
+
+<details>
+<summary><b>v3.4.0 – v3.5.4 历史升级：2.42.0 适配 + 极速稳定 + 自动重锚 + 看门狗</b></summary>
 
 | 升级项 | 说明 |
 |---|---|

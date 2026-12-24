@@ -71,9 +71,10 @@ if ($missing.Count -gt 0) {
 }
 
 # 源码目录必须在（这是本次事故的直接检点）
-$mustHave = @('src\state', 'src\cli', 'src\layers', 'src\host', 'src\probe', 'src\util',
+$mustHave = @('src\state', 'src\cli', 'src\layers', 'src\host', 'src\probe', 'src\util', 'src\hud',
               'assets\hooks', 'assets\frames', 'profiles\hosts', 'bin', 'tests',
               'install.ps1', 'install.sh', 'uninstall.sh', 'start-proxy.sh', 'MACOS.md',
+              'install-linux.sh', 'uninstall-linux.sh', 'LINUX.md',
               '安装.cmd', '卸载.cmd', '验证.cmd', 'agarmor.config.json')
 foreach ($p in $mustHave) {
   if (-not (Test-Path (Join-Path $Stage "$Name\$p"))) { throw "关键路径缺失：$p" }
