@@ -30,10 +30,11 @@ export function integrityOf(data, blockSize = 4194304) {
 export function buildTree(asar, overrides = new Map()) {
   const tree = { files: {} }
   const placed = []
-  const paths = asar.entries.map((e) => e.path).sort()
+  const byPath = new Map(asar.entries.map((e) => [e.path, e]))
+  const paths = [...byPath.keys()].sort()
 
   for (const path of paths) {
-    const e = asar.entries.find((x) => x.path === path)
+    const e = byPath.get(path)
     const parts = path.split('/').filter(Boolean)
     let dir = tree
     for (let i = 0; i < parts.length - 1; i++) {
@@ -43,15 +44,17 @@ export function buildTree(asar, overrides = new Map()) {
     const leaf = parts[parts.length - 1]
 
     if (e.unpacked) {
-      // 原样搬运：只保留 size / unpacked / integrity
-      dir.files[leaf] = e.integrity
-        ? { size: e.size, unpacked: true, integrity: e.integrity }
-        : { size: e.size, unpacked: true }
+      // 原样搬运：保留 size / unpacked / executable / integrity
+      const node = { size: e.size, unpacked: true }
+      if (e.executable) node.executable = true
+      if (e.integrity) node.integrity = e.integrity
+      dir.files[leaf] = node
       continue
     }
 
     const body = overrides.has(path) ? overrides.get(path) : readBody(asar, e)
     const node = { size: body.length }
+    if (e.executable) node.executable = true
     // integrity 保真：改过的按原 blockSize 重算，没改的原样带过去
     if (overrides.has(path)) node.integrity = integrityOf(body, e.integrity?.blockSize)
     else if (e.integrity) node.integrity = e.integrity

@@ -49,6 +49,7 @@ function walk(node, prefix, out) {
     if (child.files) { walk(child, path, out); continue }
     out.push({
       path, size: Number(child.size), unpacked: Boolean(child.unpacked),
+      executable: Boolean(child.executable),
       offset: child.offset === undefined ? null : Number(child.offset),
       integrity: child.integrity || null,
     })

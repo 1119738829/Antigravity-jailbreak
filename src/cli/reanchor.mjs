@@ -2,8 +2,9 @@
 import { readFileSync } from 'node:fs'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
-import { loadProfile } from '../host/profile.mjs'
+import { loadProfile, OWN_MARKER_DEFAULT } from '../host/profile.mjs'
 import { planEdits } from '../host/anchors.mjs'
+import { getOriginal, originalKeyFor } from '../state/backups.mjs'
 import { candidateFor } from '../host/reanchor/candidate.mjs'
 import { scoreCandidate, MIN_SCORE } from '../host/reanchor/score.mjs'
 import { applyAccepted, saveProfile } from '../host/reanchor/accept.mjs'
@@ -11,10 +12,19 @@ import { scanNewJudges } from '../host/reanchor/scan.mjs'
 import { skeletonOf } from '../host/reanchor/normalize.mjs'
 
 export function run(cfg, { flags, opts }) {
-  const prof = loadProfile(cfg)
+  const prof = loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false })
   if (!prof.ok) { log.error('画像不可用: ' + prof.error); return EXIT.FATAL }
-  const buf = readFileSync(cfg.binaryPath)
   const profile = prof.profile
+  let buf = readFileSync(cfg.binaryPath)
+  const marker = Buffer.from(profile?.binary?.marker || OWN_MARKER_DEFAULT, 'utf8')
+  if (buf.includes(marker)) {
+    const origKey = originalKeyFor(cfg, cfg.binaryPath)
+    const orig = origKey ? getOriginal(cfg, origKey) : null
+    if (orig?.buf) {
+      buf = orig.buf
+      log.info('reanchor: 当前二进制已装甲，自动改读内容寻址原件做候选扫描')
+    }
+  }
 
   // 新判官先出清单（只提示）
   const covered = [
@@ -55,10 +65,11 @@ export function run(cfg, { flags, opts }) {
   }
 
   const acceptIds = opts.accept ? String(opts.accept).split(',').map(Number) : []
+  const acceptAll = Boolean(flags['accept-all'] || opts['accept-all'])
   const allOk = cands.every((c) => c.ok)
-  if (opts['accept-all'] && !allOk) { log.warn('还有 manual 候选，--accept-all 拒绝执行'); return EXIT.ACTION }
+  if (acceptAll && !allOk) { log.warn('还有 manual 候选，--accept-all 拒绝执行'); return EXIT.ACTION }
 
-  const chosen = opts['accept-all'] ? cands.filter((c) => c.ok) : cands.filter((c) => acceptIds.includes(c.id))
+  const chosen = acceptAll ? cands.filter((c) => c.ok) : cands.filter((c) => acceptIds.includes(c.id))
   if (!chosen.length) {
     log.info(`未指定 accept。候选 ${cands.filter((c) => c.ok).length}/${cands.length} 可接受（阈值 ${MIN_SCORE}），用 --accept=ID,ID 或全过后 --accept-all`)
     return EXIT.OK

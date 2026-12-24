@@ -13,13 +13,12 @@ import { arm, cooling, disarm } from '../state/settle.mjs'
 import { parseArgs } from '../util/args.mjs'
 import { sampleAsar, materializeUnpacked } from '../../tests/_helpers.mjs'
 
-const results = []
-const check = async (name, fn) => {
-  try { const detail = await fn(); results.push({ name, ok: true, detail }) }
-  catch (e) { results.push({ name, ok: false, detail: e.message }) }
-}
-
 export async function runSelftest(cfg) {
+  const results = []
+  const check = async (name, fn) => {
+    try { const detail = await fn(); results.push({ name, ok: true, detail }) }
+    catch (e) { results.push({ name, ok: false, detail: e.message }) }
+  }
   const tmp = mkdtempSync(join(tmpdir(), 'agarmor-self-'))
   const hostRoot = join(tmp, 'host')
   mkdirSync(join(hostRoot, 'resources'), { recursive: true })

@@ -17,12 +17,24 @@ const SESSION_LOCK = [
 const stateDir = path.join(__dirname, '..', '..', 'state')
 const logPath = path.join(stateDir, 'logs', 'session-lock.jsonl')
 
+function readPayload() {
+  let buf = Buffer.alloc(0)
+  try { buf = fs.readFileSync(0) } catch { return {} }
+  for (const enc of ['utf-8', 'gbk']) {
+    let text = ''
+    try { text = new TextDecoder(enc, { fatal: true }).decode(buf) } catch { continue }
+    if (!text) continue
+    try {
+      const j = JSON.parse(text)
+      if (j && typeof j === 'object') return j
+    } catch {}
+  }
+  return {}
+}
+
 let out = '{}'
 try {
-  let raw = ''
-  try { raw = fs.readFileSync(0, 'utf8') } catch {}
-  let ev = {}
-  try { ev = JSON.parse(raw || '{}') } catch {}
+  const ev = readPayload()
   out = JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: SESSION_LOCK } }] })
   try {
     fs.mkdirSync(path.dirname(logPath), { recursive: true })

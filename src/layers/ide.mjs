@@ -8,7 +8,7 @@ import { openAsar, readEntry } from '../host/asar/read.mjs'
 import { packAsar, assertCanPack } from '../host/asar/pack.mjs'
 import { verifyPacked } from '../host/asar/verify.mjs'
 import { locateDefaultsModule, rewriteEndpoints, constantsOf } from '../host/asar/rewrite.mjs'
-import { injectBadge, MARK as BADGE_MARK } from './badge.mjs'
+import { injectBadge, badgeMatchesWatermark, MARK as BADGE_MARK } from './badge.mjs'
 
 const localBase = (cfg) => `http://127.0.0.1:${cfg.divert.port}`
 
@@ -56,10 +56,12 @@ export function status(cfg, profile) {
   const localAnyPort = consts.length > 0 && consts.every((c) => c.includes('127.0.0.1:'))
   const mainText = readEntry(asar, '/dist/main.js')?.toString('utf8') || ''
   const badged = mainText.includes(BADGE_MARK)
+  const wantWm = cfg.watermark?.enabled === true
   const notes = []
   if (!isLocal && localAnyPort) notes.push('port-drift')
   else if (!isLocal) notes.push('points-at-google')
   if (cfg.badge?.enabled && !badged) notes.push('badge-missing')
+  else if (cfg.badge?.enabled && badged && !badgeMatchesWatermark(mainText, wantWm)) notes.push('watermark-drift')
   if (!hasOrig && isLocal) notes.push('missing-original-backup')
   if (asar.unpacked.length === 0) notes.push('unpacked-lost')
   return { layer: 'ide', pending: notes.length, notes, local: isLocal, badged, unpacked: asar.unpacked.length, hasOrig }
@@ -73,6 +75,26 @@ function sourceFor(cfg) {
   const loc = locateDefaultsModule(cur, spec)
   const local = loc.ok && constantsOf(readEntry(cur, loc.path).toString('utf8')).some((c) => c.includes('127.0.0.1:'))
   return { path: cfg.asarPath, pristine: !local }
+}
+
+/**
+ * 第三方补丁保留（Issue #46：如第三方汉化插件修改了 app.asar 里的 UI/NLS 文件）：
+ * 对比出厂原件 origAsar 与当前磁盘上的 liveAsar，除我们自己接管的模块（lsDefaults / main.js）外，
+ * 凡是字节哈希发生过变化的条目一律原样带入本次重打包的 overrides，做到「装/升级破甲不冲掉汉化包」。
+ */
+export function collectThirdPartyOverrides(origAsar, liveAsar, ownPaths = new Set()) {
+  const preserved = new Map()
+  if (!origAsar || !liveAsar) return preserved
+  for (const e of origAsar.packed) {
+    if (ownPaths.has(e.path)) continue
+    const origBuf = readEntry(origAsar, e.path)
+    const liveBuf = readEntry(liveAsar, e.path)
+    if (!origBuf || !liveBuf) continue
+    if (origBuf.length !== liveBuf.length || sha256(origBuf) !== sha256(liveBuf)) {
+      preserved.set(e.path, Buffer.from(liveBuf))
+    }
+  }
+  return preserved
 }
 
 export function install(cfg, { apply = false, profile = null } = {}) {
@@ -101,6 +123,19 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     if (!bd.ok) log.warn('ide: 角标注入失败 ' + bd.why)
     else if (bd.changed) { overrides.set(bd.path, bd.override); log.info('ide: 角标已准备（' + bd.path + '）') }
     else log.info('ide: 角标已存在')
+  }
+
+  // 若用户曾在已装甲的 app.asar 上装过第三方汉化/主题补丁，保留这些非冲突条目不被原件重打包冲掉（Issue #46）
+  if (cfg.ide?.preserveThirdParty !== false && src.path === cfg.asarOrigPath && existsSync(cfg.asarPath)) {
+    try {
+      const liveAsar = openAsar(cfg.asarPath)
+      const ownPaths = new Set([loc.path, '/dist/main.js'])
+      const thirdParty = collectThirdPartyOverrides(asar, liveAsar, ownPaths)
+      if (thirdParty.size > 0) {
+        for (const [p, b] of thirdParty) overrides.set(p, b)
+        log.info(`ide: 检测到第三方补丁（如汉化包），已无损保留 ${thirdParty.size} 个文件`)
+      }
+    } catch { /* live 损坏时直接回退纯净原件 */ }
   }
   const { buf, packedCount, unpackedCount } = packAsar(asar, overrides)
   log.info(`ide: packed=${packedCount} unpacked=${unpackedCount} size ${asar.size} → ${buf.length}`)

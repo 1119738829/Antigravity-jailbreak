@@ -38,5 +38,5 @@ export function candidateFor(buf, entry, { maxLine = 1400, covered = [] } = {}) 
   const repl = family ? buildRepl(family, room) : null
   if (!repl) return { ok: false, why: family ? 'no-room' : 'family-unknown', probe }
 
-  return { ok: true, probe, repl, family, at: loc.at, lineSpan: b - a, oldProbe: entry.probe, oldRepl: entry.repl }
+  return { ok: true, probe, repl, family, at, lineSpan: b - a, oldProbe: entry.probe, oldRepl: entry.repl }
 }

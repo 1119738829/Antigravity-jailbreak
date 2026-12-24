@@ -6,6 +6,7 @@ import { loadProfile } from '../host/profile.mjs'
 import { isRunning, launchApp } from '../util/launch.mjs'
 import * as baseline from '../layers/baseline.mjs'
 import * as rules from '../layers/rules.mjs'
+import * as agent from '../layers/agent.mjs'
 import * as hooks from '../layers/hooks.mjs'
 import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
@@ -16,7 +17,7 @@ import { signAppBundle } from '../util/platform.mjs'
 
 export async function run(cfg, { flags }) {
   const prof = await loadProfile(cfg)
-  const plan = ['binary', 'agy-cli', 'asar', 'update', 'rules', 'hooks', 'baseline', '停代理', '清戳']
+  const plan = ['binary', 'agy-cli', 'asar', 'update', 'rules', 'agent', 'hooks', 'baseline', '停代理', '清戳']
   log.info('卸载顺序：' + plan.join(' → '))
   if (!flags.apply) { log.warn('dry-run；加 --apply 执行'); return EXIT.ACTION }
 
@@ -39,6 +40,9 @@ export async function run(cfg, { flags }) {
 
   const r = rules.rollback(cfg)
   log[r.restored ? 'ok' : 'warn']('rules: ' + (r.restored ? '已还原' : r.reason))
+
+  const ag = agent.rollback(cfg)
+  if (ag.restored || ag.reason === 'no-backup, removed') log.ok('agent: ' + (ag.restored ? '已还原' : '已清理'))
 
   const h = hooks.rollback(cfg)
   log.ok('hooks: 处理 ' + h.length + ' 个目标')

@@ -5,6 +5,13 @@ import { EXIT } from '../util/args.mjs'
 import { processRunning, listening } from '../probe/alive.mjs'
 import { hookTargets, readHooks } from '../layers/hooks.mjs'
 
+/** 从钩子 command 中提取 `node / node.exe` 后的脚本路径（兼容 Windows 反斜杠与绝对路径） */
+export function extractHookScript(command) {
+  const m = String(command || '').trim().match(/^(?:"[^"]*[\\/]node(?:\.exe)?"|(?:[^\s"]*[\\/])?node(?:\.exe)?)\s+(.+)$/i)
+  if (!m) return null
+  return m[1].trim().replace(/^"|"$/g, '')
+}
+
 /** 扫所有全局 hooks.json，找出 `node <路径>` 里已经不存在的文件 */
 function danglingHooks(cfg) {
   const bad = []
@@ -18,9 +25,8 @@ function danglingHooks(cfg) {
         for (const item of [].concat(arr)) {
           for (const h of [].concat(item.hooks || item)) {
             if (!h || !h.command) continue
-            const m = String(h.command).match(/^(?:\S*\/)?node\s+(.+)$/i)
-            if (!m) continue
-            const fp = m[1].trim().replace(/^"|"$/g, '')
+            const fp = extractHookScript(h.command)
+            if (!fp) continue
             if (!existsSync(fp)) bad.push(fp)
           }
         }

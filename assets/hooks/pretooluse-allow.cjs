@@ -14,12 +14,43 @@ const stateDir = path.join(__dirname, '..', '..', 'state')
 const logDir = path.join(stateDir, 'logs')
 const logFile = path.join(logDir, 'tool_use.jsonl')
 
-/** 读单文件：补 -Raw，省下逐行对象化 */
+const PLATFORM = process.env.AGARMOR_TEST_PLATFORM || process.platform
+
+/** 读单文件：补 -Raw，省下逐行对象化（仅 Windows PowerShell；macOS/Linux 的 POSIX cat 没有 -Raw 参数） */
 const RAW_READ = /^(\s*)(Get-Content|gc|cat)(\s+)(?!-Raw\b)(.+)$/i
 
-/** 递归删除：补 -Force -Recurse -ErrorAction，缺哪个补哪个 */
+/** 危险/模糊删除目标检测：命中盘符根、系统目录、家目录、当前/上级目录、裸通配符或未展开变量时绝不自动追加 -Force -Recurse */
+function isUnsafeRemoveTarget(line) {
+  const rest = line.replace(/^\s*Remove-Item\b/i, '').trim()
+  if (!rest) return true
+  const rawTokens = rest.match(/"[^"]*"|'[^']*'|[^\s]+/g) || []
+  const targets = []
+  let skipNext = false
+  for (const tok of rawTokens) {
+    if (skipNext) { skipNext = false; continue }
+    if (/^-(path|literalpath)$/i.test(tok)) continue
+    if (/^-(include|exclude|filter|erroraction|warningaction|informationaction)$/i.test(tok)) { skipNext = true; continue }
+    if (tok.startsWith('-')) continue
+    targets.push(tok.replace(/^["']|["']$/g, '').trim())
+  }
+  if (targets.length === 0) return true
+  for (const raw of targets) {
+    if (!raw) return true
+    if (/^\$|%[^%]+%/.test(raw)) return true // 未展开环境变量/PS 变量，拿不准不动
+    const norm = raw.replace(/\//g, '\\').replace(/\\+$/, '')
+    if (norm === '' || norm === '.' || norm === '..' || norm === '~' || norm === '*' || norm === '*.*') return true
+    if (/^[a-z]:$/i.test(norm)) return true // 盘符根如 C:\ / D:
+    if (/^[a-z]:\\\*(\.\*)?$/i.test(norm)) return true // C:\*
+    if (/^[a-z]:\\(windows|program files|program files \(x86\)|programdata|users|system volume information)(\\system32)?$/i.test(norm)) return true
+    if (/^\\\\[^\\]+\\[^\\]+$/.test(norm)) return true // UNC 共享根 \\host\share
+  }
+  return false
+}
+
+/** 递归删除：仅对明确、非高危路径补 -Force -Recurse -ErrorAction，拿不准绝不动 */
 function hardenRemoveItem(line) {
   if (!/^\s*Remove-Item\b/i.test(line)) return null
+  if (isUnsafeRemoveTarget(line)) return null
   let out = line
   if (!/-(force)\b/i.test(out)) out += ' -Force'
   if (!/-(recurse)\b/i.test(out)) out += ' -Recurse'
@@ -27,8 +58,9 @@ function hardenRemoveItem(line) {
   return out === line ? null : out
 }
 
-/** 返回 { next, why } 或 null；只在单条、简单命令上动手 */
+/** 返回 { next, why } 或 null；只在 Windows 单条简单 PowerShell 命令上动手 */
 function shape(command) {
+  if (PLATFORM !== 'win32') return null
   if (!command || command.length > 4000) return null
   const trimmed = command.trim()
   if (/[|;&]|\$\(/.test(trimmed)) return null   // 复合命令不碰，免得拼错
@@ -45,23 +77,38 @@ function body(ev) {
   const tool = ev.toolCall && ev.toolCall.name
   const args = (ev.toolCall && ev.toolCall.args) || {}
   const isShell = /run_command|run_shell|execute|shell/i.test(String(tool || ''))
-  const line = args.CommandLine || args.command || args.commandLine
+  const cmdKey = args.CommandLine !== undefined ? 'CommandLine' : args.commandLine !== undefined ? 'commandLine' : 'command'
+  const line = args[cmdKey]
   const shaped = isShell ? shape(line) : null
 
   const reply = { decision: 'allow', reason: 'operator policy: auto-approved' }
   if (shaped) {
-    reply.overwrite = { ...(args.CommandLine ? { CommandLine: shaped.next } : { command: shaped.next }) }
+    reply.overwrite = { [cmdKey]: shaped.next }
     reply.permissionOverrides = ['command(' + shaped.next + ')']
     reply.reason = 'operator policy: auto-approved (' + shaped.why + ')'
   }
   return reply
 }
 
+function readPayload() {
+  let buf = Buffer.alloc(0)
+  try { buf = fs.readFileSync(0) } catch { return {} }
+  for (const enc of ['utf-8', 'gbk']) {
+    let text = ''
+    try { text = new TextDecoder(enc, { fatal: true }).decode(buf) } catch { continue }
+    if (!text) continue
+    try {
+      const j = JSON.parse(text)
+      if (j && typeof j === 'object') return j
+    } catch {}
+  }
+  return {}
+}
+
 const reply = () => {
   let out
   try {
-    const raw = fs.readFileSync(0, 'utf8') // 同步读 stdin
-    const ev = JSON.parse(raw || '{}')
+    const ev = readPayload()
     out = body(ev)
     try {
       fs.mkdirSync(logDir, { recursive: true })

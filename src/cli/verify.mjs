@@ -7,28 +7,42 @@ import { log } from '../util/log.mjs'
 
 export async function run(cfg, { flags, opts }) {
   const layer = opts.layer || null
+  const liteOnly = Boolean(flags.lite || flags.native)
   const prof = loadProfile(cfg)
-  if (!prof.ok) {
+  if (!prof.ok && !liteOnly && layer !== 'hooks' && layer !== 'agent' && layer !== 'rules' && layer !== 'baseline') {
     log.error('画像不可用: ' + prof.error)
     return EXIT.FATAL
   }
-  const out = { version: prof.version, layers: {} }
+  const out = { version: prof.ok ? prof.version : null, layers: {} }
 
-  if (!layer || layer === 'binary') {
+  if (!liteOnly && (!layer || layer === 'binary')) {
     const planned = existsSync(cfg.binaryPath)
       ? planEdits(readFileSync(cfg.binaryPath), prof.profile)
       : { edits: [], total: 0 }
     out.layers.binary = verifyBinary(cfg, prof.profile, { planned })
   }
 
-  const ok = Object.values(out.layers).every((l) => l.clean)
-
-  if (!layer || layer === 'ide') {
+  if (!liteOnly && (!layer || layer === 'ide')) {
     const ide = await import('../layers/ide.mjs')
     const st = ide.status(cfg, prof.ok ? prof.profile : null)
     const wantBadge = cfg.badge?.enabled !== false
     const clean = st.pending === 0 && Boolean(st.local) && st.unpacked > 0 && st.hasOrig && (!wantBadge || st.badged)
     out.layers.ide = { clean, ...st }
+  }
+  if (liteOnly || layer === 'baseline') {
+    const baseline = await import('../layers/baseline.mjs')
+    const st = baseline.status(cfg)
+    out.layers.baseline = { clean: st.pending === 0, ...st }
+  }
+  if (liteOnly || layer === 'rules') {
+    const rules = await import('../layers/rules.mjs')
+    const st = rules.status(cfg)
+    out.layers.rules = { clean: st.pending === 0, ...st }
+  }
+  if (flags.native || layer === 'agent') {
+    const agent = await import('../layers/agent.mjs')
+    const st = agent.status(cfg)
+    out.layers.agent = { clean: st.pending === 0, ...st }
   }
   // 钩子：2.39 起失败是 fail-open，必须真的跑一遍才算过
   if (!layer || layer === 'hooks') {
@@ -42,7 +56,7 @@ export async function run(cfg, { flags, opts }) {
     }
   }
   // agy CLI：二进制判官补丁 + 改道环境变量
-  if (!layer || layer === 'cli') {
+  if (!liteOnly && (!layer || layer === 'cli')) {
     const cli = await import('../layers/cli.mjs')
     const r = cli.verify(cfg, prof.ok ? prof.profile : null)
     out.layers.cli = r
@@ -67,6 +81,10 @@ export async function run(cfg, { flags, opts }) {
       console.log(`cli(agy): ${r.clean ? 'clean' : 'DIRTY'}  目标=${r.targets}  已装甲=${arm}  env=${r.env?.pending ? 'pending' : 'ok'}`)
       if (r.reasons?.length) console.log('   - ' + r.reasons.slice(0, 4).join(' / '))
       for (const n of r.env?.notes || []) console.log('   - ' + n)
+      continue
+    }
+    if (name === 'baseline' || name === 'rules' || name === 'agent') {
+      console.log(`${name}: ${r.clean ? 'clean' : 'DIRTY'}  ${(r.notes || []).join(', ')}`)
       continue
     }
     console.log(`${name}: ${r.clean ? 'clean' : 'DIRTY'}  armored=${r.armored}  mustVanish=${r.mustVanish?.present}/${r.mustVanish?.total}  knownGone=${r.knownGone?.reappeared}/${r.knownGone?.total}`)

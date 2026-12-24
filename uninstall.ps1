@@ -42,8 +42,18 @@ Write-Host '[*] 逐层还原' -ForegroundColor Cyan
 $code = $LASTEXITCODE
 
 try {
-  $lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\无限N代-反重力-代理.lnk'
-  if (Test-Path $lnk) { Remove-Item $lnk -Force; Write-Host '[*] 已移除开机自启' -ForegroundColor Cyan }
+  $removedAutoStart = $false
+  $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+  foreach ($name in @('agarmor-divert.lnk', '无限N代-反重力-代理.lnk')) {
+    $lnk = Join-Path $startup $name
+    if (Test-Path $lnk) { Remove-Item $lnk -Force; $removedAutoStart = $true }
+  }
+  $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  if ((Test-Path $runKey) -and (Get-ItemProperty -Path $runKey -Name 'AgArmorDivert' -ErrorAction SilentlyContinue)) {
+    Remove-ItemProperty -Path $runKey -Name 'AgArmorDivert' -ErrorAction SilentlyContinue
+    $removedAutoStart = $true
+  }
+  if ($removedAutoStart) { Write-Host '[*] 已移除开机自启' -ForegroundColor Cyan }
 } catch {}
 
 Write-Host ''

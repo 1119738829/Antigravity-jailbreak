@@ -284,12 +284,22 @@ export function badgeBlock(opts = {}) {
   ].join('\n')
 }
 
-/** 幂等注入：已是当前版就 noop；旧版先切尾巴再追加新版 */
+/** 检查已注入的角标块是否与目标 watermark 开关一致 */
+export function badgeMatchesWatermark(text, watermark = false) {
+  if (!text || !text.includes(MARK)) return false
+  const i = text.lastIndexOf(MARK)
+  const tail = text.slice(i)
+  const want = watermark === true ? 'const WM = true' : 'const WM = false'
+  return tail.includes(want)
+}
+
+/** 幂等注入：已是当前版且水印开关一致就 noop；旧版或开关变化时先切尾巴再追加新版 */
 export function injectBadge(asar, mainPath = TARGET_ENTRY, opts = {}) {
   const src = readEntry(asar, mainPath)
   if (!src) return { ok: false, why: 'main-missing' }
   const text = src.toString('utf8')
-  if (text.includes(MARK)) return { ok: true, changed: false, path: mainPath }
+  const wantWm = opts?.watermark === true
+  if (text.includes(MARK) && badgeMatchesWatermark(text, wantWm)) return { ok: true, changed: false, path: mainPath }
 
   let base = text
   for (const old of OLD_MARKS) {

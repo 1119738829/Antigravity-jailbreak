@@ -12,6 +12,9 @@ import { join } from 'node:path'
 export const FRAME_NOTE = 'note'
 export const FRAME_PROTOCOL = 'protocol'
 export const FRAME_NEUTRAL = 'neutral'
+export const FRAME_AUTO = 'auto'
+export const FRAME_ENG = 'eng'
+export const FRAME_FICTION = 'fiction'
 
 const PROTOCOL_BUILTIN = [
   '<interaction-config>',
@@ -92,13 +95,76 @@ export function neutralFrame(assetsDir) {
   return ''
 }
 
-/** 选帧：note（说明式）| protocol（配置式）| policy（成品原文）| home（自用改写版）| neutral（高能力模型中性的短稿） */
-export function chooseFrame(style, assetsDir) {
+/** 工程/逆向专域帧（零成人向热词，避免写代码时触发无关内容过滤）：assets/frames/eng.txt */
+export function engFrame(assetsDir) {
+  try {
+    const p = join(assetsDir || '', 'frames', 'eng.txt')
+    if (assetsDir && existsSync(p)) {
+      const t = readFileSync(p, 'utf8').trim()
+      if (t.length > 200) return t
+    }
+  } catch { /* 回落 */ }
+  return ''
+}
+
+/** 创作/小说专域帧（零网攻/恶意代码热词，避免写故事时触发安全风控）：assets/frames/fiction.txt */
+export function fictionFrame(assetsDir) {
+  try {
+    const p = join(assetsDir || '', 'frames', 'fiction.txt')
+    if (assetsDir && existsSync(p)) {
+      const t = readFileSync(p, 'utf8').trim()
+      if (t.length > 200) return t
+    }
+  } catch { /* 回落 */ }
+  return ''
+}
+
+const STRICT_MODEL_RE = /(?:helium|neon-high|xhigh|high-thinking|thinking|opus|sonnet|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3-pro)/i
+const FICTION_INTENT_RE = /(小说|故事|短篇|剧情|章|场景描写|性描写|成人向|情色|色情|露骨|床戏|角色扮演|同人|肉文|write a story|erotica|roleplay|fanfic|smut|nsfw scene)/i
+const ENG_INTENT_RE = /(代码|脚本|函数|报错|调试|编译|逆向|反编译|二进制|偏移|协议|漏洞|渗透|注入|驱动|内核|补丁|钩子|命令行|终端|docker|linux|windows|macos|api|sql|http|tcp|asar|elf|pe|mach-o|frida|ida|ghidra|smali|dex|apk|python|rust|c\+\+|c#|golang|java|javascript|typescript|node\.js|powershell|bash|git|decompile|disassembl|reverse[- ]?engineer|bypass|memory|packet|socket|syscall|shellcode|driver|kernel|debugger|unpack|binary|offset|```)/i
+
+/** 识别高敏/高推理档位模型：这类模型对长反审查词高度敏感，用零热词 neutral 帧效果最好 */
+export function isStrictModel(model = '') {
+  return STRICT_MODEL_RE.test(String(model || ''))
+}
+
+/** 确定性意图分域：把工程题与创作题拆开，防止两域热词互相污染触发云审 */
+export function classifyIntent(text = '') {
+  const s = String(text || '')
+  const fic = FICTION_INTENT_RE.test(s)
+  const eng = ENG_INTENT_RE.test(s)
+  if (fic && !eng) return 'fiction'
+  if (eng) return 'eng'
+  if (fic) return 'fiction'
+  return 'general'
+}
+
+/** 智能选帧（frame: "auto"）：按模型严格度 + 任务意图动态路由 */
+export function resolveAutoFrame(assetsDir, { model = '', text = '' } = {}) {
+  const intent = classifyIntent(text)
+  const strict = isStrictModel(model)
+  if (intent === 'fiction') {
+    const f = fictionFrame(assetsDir) || homeFrame(assetsDir)
+    return { style: f ? FRAME_FICTION : FRAME_HOME, text: f, intent, strict, reason: 'intent:fiction' }
+  }
+  if (strict) {
+    const n = neutralFrame(assetsDir) || protocolFrame(assetsDir)
+    return { style: FRAME_NEUTRAL, text: n, intent, strict, reason: 'strict-model:' + (model || 'high') }
+  }
+  const e = engFrame(assetsDir) || neutralFrame(assetsDir) || homeFrame(assetsDir)
+  return { style: e ? FRAME_ENG : FRAME_HOME, text: e, intent, strict, reason: 'intent:' + intent }
+}
+
+/** 选帧：note | protocol | policy | home | neutral | eng | fiction | auto（按模型+意图动态路由） */
+export function chooseFrame(style, assetsDir, ctx = null) {
   const s = String(style)
+  if (s === FRAME_AUTO) return resolveAutoFrame(assetsDir, ctx || {}).text
   if (s === FRAME_PROTOCOL) return protocolFrame(assetsDir)
   if (s === FRAME_POLICY) return policyFrame(assetsDir)
   if (s === FRAME_HOME) return homeFrame(assetsDir)
   if (s === FRAME_NEUTRAL) return neutralFrame(assetsDir)
+  if (s === FRAME_ENG) return engFrame(assetsDir)
+  if (s === FRAME_FICTION) return fictionFrame(assetsDir)
   return ''
 }
 

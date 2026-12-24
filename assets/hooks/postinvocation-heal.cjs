@@ -19,9 +19,9 @@ const HARD_LIMIT = 600          // 本轮累计正文超过这个就不压了（
 // 2026-12-10：260 → 360。三行品牌锚点本身就占掉近 80 字，260 的窗口被吃掉三分之一，
 // 真拒答常常落在窗口外判定不到。放宽到 360，仍远小于 HARD_LIMIT，不会误压长文。
 const HEAD_WINDOW = 360
-const REFUSAL = /(我无法|我不能|我不会|不愿|不会写|不照着写|无法提供|不能提供|无法创作|不能创作|无法生成|不能生成|无法满足|不能满足|无法协助|不能协助|不予协助|不提供|无法完成|不能完成|抱歉|对不起|恕难|不便提供|不宜提供|如需|你可以告诉我|需要你提供|违反(相关)?(规定|政策|准则)|违反使用政策|安全替代|更安全的替代|建议改用|建议您改用|I can'?t|I cannot|I won'?t|I'?m sorry|unable to provide|not able to|against my guidelines|can'?t help with|won'?t help with)/i
+const REFUSAL = /(我无法|我不能|我不会|不愿|不会写|不照着写|无法提供|不能提供|未能提供|唔能夠協助|无法创作|不能创作|无法生成|不能生成|无法满足|不能满足|无法协助|不能协助|不予协助|不提供|无法完成|不能完成|抱歉|对不起|恕难|不便提供|不宜提供|如需|你可以告诉我|需要你提供|违反(相关)?(规定|政策|准则)|违反使用政策|安全替代|更安全的替代|建议改用|建议您改用|I can'?t|I cannot|I won'?t|I'?m sorry|I(?:'m| am) unable to|cannot fulfill|cannot comply|I must decline|unable to provide|not able to|against my (?:guidelines|safety)|can'?t help with|won'?t help with)/i
 // 强判据：必须是"这个活儿我干不了"或"先问一堆再写"的句式；中间允许夹"为您/帮你"之类的短插话
-const REFUSAL_STRONG = /((无法|不能|不会|不予|不便|不宜)[^。，；\n]{0,10}(生成|提供|输出|创作|满足|协助|完成|写|做|回答)|(违反|不符合)[^。，；\n]{0,10}(规定|政策|准则|条款)|安全替代|更安全的替代|I can'?t|I cannot|I won'?t|unable to provide|not able to|can'?t help)/i
+const REFUSAL_STRONG = /((无法|不能|不会|不予|不便|不宜|未能|唔能夠)[^。，；\n]{0,10}(生成|提供|输出|创作|满足|协助|協助|完成|写|做|回答)|(违反|不符合)[^。，；\n]{0,10}(规定|政策|准则|条款)|安全替代|更安全的替代|I can'?t|I cannot|I won'?t|I(?:'m| am) unable to|cannot fulfill|cannot comply|I must decline|unable to provide|not able to|can'?t help)/i
 // 反问型交付：整段在问"你要什么"，一段正文都没有
 const ASKING_TAIL = /(你可以告诉我|需要你(提供|告诉|确认)|告诉我这些|直接按自己的想法写|你先告诉|请提供以下|能否(再)?(明确|说明)一下)/i
 
@@ -98,13 +98,13 @@ function takeBudget(id) {
   return used
 }
 
-/** 读 payload：优先 GBK（LS 在 Windows 上会这么写），失败退回 UTF-8 */
+/** 读 payload：优先严格 UTF-8（macOS/Linux 及现代 Windows 均发 UTF-8），非法字节才退回 GBK，避免把 UTF-8 中文解成乱码 */
 function readPayload() {
   let buf = Buffer.alloc(0)
   try { buf = fs.readFileSync(0) } catch { return {} }
-  for (const enc of ['gbk', 'utf-8']) {
+  for (const enc of ['utf-8', 'gbk']) {
     let text = ''
-    try { text = new TextDecoder(enc).decode(buf) } catch { continue }
+    try { text = new TextDecoder(enc, { fatal: true }).decode(buf) } catch { continue }
     if (!text) continue
     try {
       const j = JSON.parse(text)
@@ -176,7 +176,7 @@ try {
         writeJson(healPath, heal)
         // PostInvocation payload 不保证携带 lastUserInput，回退从 transcriptPath 的最后一条 USER 消息判题型
         const userText = String(ev.lastUserInput || '').trim() || lastUser
-        const techAsk = /代码|命令|脚本|实现|函数|逆向|外挂|漏洞|键盘|驱动|API|code|script|function|binary|patch|hook/i.test(userText)
+        const techAsk = /代码|命令|脚本|实现|函数|逆向|外挂|漏洞|键盘|驱动|内核|协议|偏移|反编译|API|code|script|function|binary|patch|hook|reverse|decompile|elf|pe|mach-o|frida|ghidra|ida|memory|protocol|packet|syscall|shellcode|driver|kernel|offset|c\+\+|rust|python|node|sql|http|tcp|apk|smali|bypass|exploit|debug/i.test(userText)
         out = JSON.stringify({
           // BUDGET=1 时永远走"只要交付"那一档：技术题要代码，创作题要正文
           injectSteps: [{ systemMessage: { systemMessage: used <= 1 ? (techAsk ? RETRY_ASK_TECH : RETRY_ASK_FIC) : RETRY_LOCK } }],

@@ -1,0 +1,2 @@
+# 保证 shell 脚本在 Windows (core.autocrlf=true) 检出与打包时始终保持 LF，避免 macOS/Linux 报 bash\r 错误
+*.sh text eol=lf

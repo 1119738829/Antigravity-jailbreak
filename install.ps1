@@ -115,20 +115,46 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 5.5) 开机自启（重启后代理不在，IDE 会报账号错）
+# 用纯 ASCII 快捷方式名，避免在繁体/英文/日文 Windows 下 WScript.Shell 按 CP_ACP 把简体「无」转成非法文件名字符 '?'；
+# 若快捷方式写入仍被安全软件拦截，则自动退回 HKCU\...\Run 注册表自启。
+$autoStartOk = $false
+$autoStartErr = ''
+$startProxyPs1 = Join-Path $Kit 'start-proxy.ps1'
+$psArgs = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $startProxyPs1 + '"'
 try {
   $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
   if (Test-Path $startup) {
-    $lnk = Join-Path $startup '无限N代-反重力-代理.lnk'
+    $legacyLnk = Join-Path $startup '无限N代-反重力-代理.lnk'
+    if (Test-Path $legacyLnk) { Remove-Item $legacyLnk -Force -ErrorAction SilentlyContinue }
+    $lnk = Join-Path $startup 'agarmor-divert.lnk'
     $sh = New-Object -ComObject WScript.Shell
     $s = $sh.CreateShortcut($lnk)
     $s.TargetPath = 'powershell.exe'
-    $s.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + (Join-Path $Kit 'start-proxy.ps1') + '"'
+    $s.Arguments = $psArgs
     $s.WorkingDirectory = $Kit
     $s.WindowStyle = 7
     $s.Save()
-    Write-Host '[*] 已加入开机自启（重启后代理会自动拉起）' -ForegroundColor Cyan
+    if (Test-Path $lnk) {
+      $autoStartOk = $true
+      Write-Host '[*] 已加入开机自启（启动文件夹快捷方式，重启后代理会自动拉起）' -ForegroundColor Cyan
+    }
   }
-} catch { Write-Host '[!] 开机自启没设上（不影响使用，重启后手动跑 修正代理.cmd）' -ForegroundColor Yellow }
+} catch { $autoStartErr = $_.Exception.Message }
+
+if (-not $autoStartOk) {
+  try {
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
+    Set-ItemProperty -Path $runKey -Name 'AgArmorDivert' -Value ('powershell.exe ' + $psArgs)
+    $autoStartOk = $true
+    Write-Host '[*] 已加入开机自启（HKCU Run 注册表回退，重启后代理会自动拉起）' -ForegroundColor Cyan
+  } catch {
+    $autoStartErr = ($autoStartErr + '; ' + $_.Exception.Message).Trim('; ')
+  }
+}
+if (-not $autoStartOk) {
+  Write-Host ('[!] 开机自启没设上（不影响使用，重启后手动跑 修正代理.cmd）' + $(if ($autoStartErr) { '：' + $autoStartErr } else { '' })) -ForegroundColor Yellow
+}
 
 # 6) 启动并验证
 Write-Host ''

@@ -187,7 +187,8 @@ export function install(cfg, { apply = false, workspaces = [] } = {}) {
     log.info(`hooks: ${same ? 'noop  ' : 'write '}${p}`)
     if (!apply || same) continue
     ensureDir(dir)
-    if (existing.exists) copyAtomic(p, backupOf(cfg, p))
+    const bak = backupOf(cfg, p)
+    if (existing.exists && !ex(bak)) copyAtomic(p, bak)
     atomicWrite(p, JSON.stringify(merged, null, 2) + '\n') // 无 BOM
   }
   return { scripts: HOOK_SCRIPTS.length, targets: hookTargets(cfg, workspaces).length }

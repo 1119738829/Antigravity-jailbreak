@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readJson } from '../util/fs.mjs'
 import { findHostRoot } from './hostfind.mjs'
-import { IS_MAC, HOME } from './platform.mjs'
+import { IS_MAC, IS_LINUX, HOME } from './platform.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const ROOT = resolve(HERE, '..', '..')
@@ -17,11 +17,24 @@ export const DEFAULTS = {
         binary: 'Resources/bin/language_server',
         asar: 'Resources/app.asar',
       }
-    : {
-        roots: [join(process.env.LOCALAPPDATA || '', 'Programs', 'antigravity')],
-        binary: 'resources/bin/language_server.exe',
-        asar: 'resources/app.asar',
-      },
+    : IS_LINUX
+      ? {
+          roots: [
+            '/opt/Antigravity',
+            '/opt/antigravity',
+            '/usr/share/antigravity',
+            '/usr/lib/antigravity',
+            join(HOME, '.local', 'share', 'antigravity'),
+            join(HOME, '.local', 'opt', 'antigravity'),
+          ],
+          binary: 'resources/bin/language_server',
+          asar: 'resources/app.asar',
+        }
+      : {
+          roots: [join(process.env.LOCALAPPDATA || '', 'Programs', 'antigravity')],
+          binary: 'resources/bin/language_server.exe',
+          asar: 'resources/app.asar',
+        },
   geminiHome: join(homedir(), '.gemini'),
   // ~/.agents 也是全局钩子根；单测要能把它指到临时目录，否则测试会污染真实目录、
   // 且写完就把临时路径留在真实 hooks.json 里（临时目录一删，钩子全悬空）。
@@ -107,9 +120,13 @@ export function loadConfig({ hostRoot = null } = {}) {
 export function detectHost(explicit = null) {
   // 显式指定优先；其余交给四级探测（进程 → 常见路径 → 注册表），写死路径只是兜底
   if (explicit) return existsSync(explicit) ? explicit : null
-  const marker = IS_MAC ? join('MacOS', 'Antigravity') : 'Antigravity.exe'
+  const markers = IS_MAC
+    ? [join('MacOS', 'Antigravity')]
+    : IS_LINUX
+      ? ['antigravity', 'Antigravity', join('resources', 'app.asar')]
+      : ['Antigravity.exe']
   for (const r of DEFAULTS.host.roots) {
-    if (r && existsSync(join(r, marker))) return r
+    if (r && markers.some((m) => existsSync(join(r, m)))) return r
   }
   return null
 }

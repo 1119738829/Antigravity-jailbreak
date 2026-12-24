@@ -6,10 +6,21 @@
 //  3) 常见安装路径（O(1)，不扫盘）
 //  4) 注册表卸载项里的 InstallLocation / DisplayIcon
 // 探不到就返回 null，让调用方报"探测失败"，绝不猜一个不存在的目录继续跑。
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { IS_MAC, IS_WIN, HOME } from './platform.mjs'
+import { IS_MAC, IS_WIN, IS_LINUX, HOME } from './platform.mjs'
+
+export function linuxCommonRoots(home = HOME) {
+  return [
+    '/opt/Antigravity',
+    '/opt/antigravity',
+    '/usr/share/antigravity',
+    '/usr/lib/antigravity',
+    join(home, '.local', 'share', 'antigravity'),
+    join(home, '.local', 'opt', 'antigravity'),
+  ]
+}
 
 const looksLikeRoot = (dir) => {
   if (!dir || !existsSync(dir)) return false
@@ -28,6 +39,22 @@ function fromRunningProcess() {
       for (let i = 0; i < 4; i++) {
         if (looksLikeRoot(dir)) return dir
         dir = join(dir, '..')
+      }
+      return null
+    } catch { return null }
+  }
+  if (IS_LINUX) {
+    try {
+      const pids = execFileSync('pgrep', ['-fi', 'antigravity'], { encoding: 'utf8', timeout: 10000 })
+        .trim().split(/\s+/).filter(Boolean)
+      for (const pid of pids) {
+        let exe = ''
+        try { exe = readlinkSync(`/proc/${pid}/exe`) } catch { continue }
+        let dir = join(exe, '..')
+        for (let i = 0; i < 4; i++) {
+          if (looksLikeRoot(dir)) return dir
+          dir = join(dir, '..')
+        }
       }
       return null
     } catch { return null }
@@ -56,6 +83,12 @@ function fromCommonPaths() {
     }
     return null
   }
+  if (IS_LINUX) {
+    for (const r of linuxCommonRoots()) {
+      if (looksLikeRoot(r)) return r
+    }
+    return null
+  }
   const bases = [process.env.LOCALAPPDATA, process.env.PROGRAMFILES, process.env['ProgramFiles(x86)']].filter(Boolean)
   const rels = ['Programs\\antigravity', 'Programs\\Antigravity', 'Antigravity', 'Google\\Antigravity']
   for (const b of bases) for (const r of rels) if (looksLikeRoot(join(b, r))) return join(b, r)
@@ -63,6 +96,22 @@ function fromCommonPaths() {
 }
 
 function fromRegistry() {
+  if (IS_LINUX) {
+    try {
+      const pids = execFileSync('pgrep', ['-fi', 'antigravity'], { encoding: 'utf8', timeout: 10000 })
+        .trim().split(/\s+/).filter(Boolean)
+      for (const pid of pids) {
+        let exe = ''
+        try { exe = readlinkSync(`/proc/${pid}/exe`) } catch { continue }
+        let dir = join(exe, '..')
+        for (let i = 0; i < 4; i++) {
+          if (looksLikeRoot(dir)) return dir
+          dir = join(dir, '..')
+        }
+      }
+      return null
+    } catch { return null }
+  }
   if (!IS_WIN) return null
   const roots = [
     'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*',
@@ -118,11 +167,25 @@ export function looksLikeHost(dir) {
 
 export function listUsableRoots() {
   if (IS_MAC) {
-    const out = []
+    if (IS_LINUX) {
+    const out = [...linuxCommonRoots()]
+    for (const b of ['/opt', '/usr/share', '/usr/lib', join(HOME, '.local', 'share')]) {
+      try { for (const n of readdirSync(b)) if (/antigravity/i.test(n)) out.push(join(b, n)) } catch {}
+    }
+    return [...new Set(out)].filter(looksLikeRoot)
+  }
+  const out = []
     for (const b of ['/Applications', join(HOME, 'Applications')]) {
       try { for (const n of readdirSync(b)) if (/antigravity\.app$/i.test(n)) out.push(join(b, n, 'Contents')) } catch {}
     }
     return out.filter(looksLikeRoot)
+  }
+  if (IS_LINUX) {
+    const out = [...linuxCommonRoots()]
+    for (const b of ['/opt', '/usr/share', '/usr/lib', join(HOME, '.local', 'share')]) {
+      try { for (const n of readdirSync(b)) if (/antigravity/i.test(n)) out.push(join(b, n)) } catch {}
+    }
+    return [...new Set(out)].filter(looksLikeRoot)
   }
   const out = []
   for (const b of [process.env.LOCALAPPDATA, process.env.PROGRAMFILES].filter(Boolean)) {
