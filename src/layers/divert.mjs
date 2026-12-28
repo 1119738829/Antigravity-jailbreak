@@ -12,6 +12,7 @@
 // 判定用整段缓冲而不是边流边判：实现简单、判定完备，代价是首字延迟。
 import { createServer, request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { gzipSync } from 'node:zlib'
 import { createWriteStream, mkdirSync, writeFileSync, statSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { URL } from 'node:url'
@@ -27,6 +28,33 @@ import { AccountShield, classifyUpstreamFailure } from './shield.mjs'
 import { renderHudHtml } from '../hud/server.mjs'
 
 const HOP = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'accept-encoding'])
+
+/** 上行请求体透明 gzip 压缩：对 >= 1KB 的远端 JSON/文本请求体压缩并补 Content-Encoding: gzip。
+ *  Google cloudcode-pa / generativelanguage 原生支持 gzip 请求体；长上下文重复 JSON 可压缩 55%~85%。
+ *  本地 loopback（127.0.0.1 / localhost / ::1）自动跳过，避免干扰本地上游或单测 mock。 */
+export function maybeGzipRequest(urlStr, headers, body, cfg, say = () => {}) {
+  if (cfg?.divert?.gzipRequest === false) return { headers, body }
+  if (!body || !Buffer.isBuffer(body) || body.length < 1024) return { headers, body }
+  const lowerKeys = Object.keys(headers || {}).map((k) => k.toLowerCase())
+  if (lowerKeys.includes('content-encoding')) return { headers, body }
+  try {
+    const h = new URL(urlStr).hostname
+    if (h === '127.0.0.1' || h === 'localhost' || h === '::1') return { headers, body }
+  } catch { return { headers, body } }
+  const ctKey = Object.keys(headers || {}).find((k) => k.toLowerCase() === 'content-type')
+  const ct = ctKey ? String(headers[ctKey] || '') : ''
+  if (ct && !/json|text|javascript|xml/i.test(ct)) return { headers, body }
+  try {
+    const gz = gzipSync(body, { level: 6 })
+    if (gz.length >= body.length) return { headers, body }
+    const outHeaders = { ...headers, 'content-encoding': 'gzip' }
+    const pct = Math.round((1 - gz.length / body.length) * 100)
+    say(`GZIP-UP ${(body.length / 1024).toFixed(1)}KB->${(gz.length / 1024).toFixed(1)}KB (-${pct}%)`)
+    return { headers: outHeaders, body: gz }
+  } catch {
+    return { headers, body }
+  }
+}
 
 // 响应侧：我们整段缓冲后再发，长度可能被改过（开场白），长度类头必须丢掉，
 // 否则客户端会按上游原长度截断，把插进去的内容一起扔了（实测踩过）。
@@ -770,13 +798,18 @@ export function createDivertServer(cfg, opts = {}) {
 
       try {
         if (!gateOn) {
-          await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
+          const gz = maybeGzipRequest(mapped0.url, headers, mapped0.body, cfg, say)
+          const streamHeaders = (cfg.divert?.gzipResponse !== false && req.headers['accept-encoding'])
+            ? { ...gz.headers, 'accept-encoding': req.headers['accept-encoding'] }
+            : gz.headers
+          await pipeForward(mapped0.url, req.method, streamHeaders, gz.body, res, { egress })
           shield.recordEvent({ model: reqModel, frame: frameTag, intent: routedMeta.intent, lane: 'inject', status: 200, verdict: 'stream', ms: Date.now() - reqStart, attempts: 1, egress: describeEgress(egress) })
           say('INJECT-STREAM ' + req.url.slice(0, 50))
           return
         }
         let attempt = 0
-        let first = await probeAndPipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress, probeWaitMs, say })
+        const gz0 = maybeGzipRequest(mapped0.url, headers, mapped0.body, cfg, say)
+        let first = await probeAndPipeForward(mapped0.url, req.method, gz0.headers, gz0.body, res, { egress, probeWaitMs, say })
         if (first.retry) {
           const sev = classifyUpstreamFailure(first.status, first.text) || (first.why === 'inband-filter' ? 'cloud-filter' : null)
           if (sev) {
@@ -798,7 +831,8 @@ export function createDivertServer(cfg, opts = {}) {
             escalated = shapeBody(body, sources, 2, cfg, (s) => say(`SHAPE-RETRY sys ${s.before}->${s.after} armor=${s.armor}`), 4, say)
           } catch (e) { say('SHAPE-RETRY-ERROR ' + e.message) }
           const mappedR = remapTarget(cls.upstream + req.url, escalated, cfg, attempt, say)
-          first = await probeAndPipeForward(mappedR.url, req.method, headers, mappedR.body, res, { egress, probeWaitMs, say })
+          const gzR = maybeGzipRequest(mappedR.url, headers, mappedR.body, cfg, say)
+          first = await probeAndPipeForward(mappedR.url, req.method, gzR.headers, gzR.body, res, { egress, probeWaitMs, say })
           if (first.retry) {
             const sev = classifyUpstreamFailure(first.status, first.text) || (first.why === 'inband-filter' ? 'cloud-filter' : null)
             if (sev) {
@@ -815,7 +849,8 @@ export function createDivertServer(cfg, opts = {}) {
             if (!res.headersSent) res.writeHead(first.status || 200, respHeaders(first.headers || { 'content-type': 'text/event-stream' }))
             res.end(first.raw)
           } else {
-            await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
+            const gzFallback = maybeGzipRequest(mapped0.url, headers, mapped0.body, cfg, say)
+            await pipeForward(mapped0.url, req.method, gzFallback.headers, gzFallback.body, res, { egress })
           }
         }
         shield.recordEvent({
@@ -864,8 +899,9 @@ export function createDivertServer(cfg, opts = {}) {
         res.writeHead(500); return res.end('shape: ' + e.message)
       }
       const mapped = remapTarget(cls.upstream + req.url, shaped, cfg, attempt, say)
+      const gzM = maybeGzipRequest(mapped.url, headers, mapped.body, cfg, say)
       let r
-      try { r = await forward(mapped.url, req.method, headers, mapped.body, attemptTimeoutMs, egress) }
+      try { r = await forward(mapped.url, req.method, gzM.headers, gzM.body, attemptTimeoutMs, egress) }
       catch (e) {
         // 超时/连接失败只算这一档失败：还有额度就换档，否则交出最后一档
         say('ATTEMPT-FAIL attempt=' + attempt + ' ' + e.message)
