@@ -300,10 +300,36 @@ export async function run(cfg, { flags, opts, rest }) {
       } catch { return false }
     }
 
+    let seenMemPids = new Set()
+    const syncMemEmbed = async () => {
+      if (cfg.memembed?.enabled === false) return
+      try {
+        const { IS_WIN } = await import('../util/platform.mjs')
+        if (!IS_WIN) return
+        const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq language_server.exe', '/FO', 'CSV', '/NH'], {
+          encoding: 'utf8', timeout: 4000, windowsHide: true,
+        })
+        const pids = new Set()
+        for (const line of String(out || '').split(/\r?\n/)) {
+          const m = line.match(/"language_server\.exe"\s*,\s*"(\d+)"/i)
+          if (m) pids.add(m[1])
+        }
+        const hasNew = [...pids].some((p) => !seenMemPids.has(p))
+        if (!hasNew) { seenMemPids = pids; return }
+        const me = await import('../layers/memembed.mjs')
+        const mr = me.apply(cfg)
+        if (mr.applied) {
+          seenMemPids = pids
+          wdLog(`WATCHDOG memembed applied to ${mr.procs?.length || 0} proc(s)`)
+        }
+      } catch {}
+    }
+
     const tick = async () => {
       try {
         const st = ideStatus(cfg)
         const envRoute = cfg.routing?.mode === 'env' || String(process.env.CLOUD_CODE_URL || '').includes('127.0.0.1:')
+        if (envRoute) await syncMemEmbed()
         if (!st.local && !envRoute) return // asar 已还原且未启用 env 零改包路由时不再拉起代理
         const port = Number(cfg.divert?.port || 50100)
         // 纯 HTTP 探活：零子进程、零 netstat、彻底杜绝 Windows Terminal 每 15 秒闪窗

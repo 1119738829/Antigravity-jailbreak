@@ -72,7 +72,7 @@ if ($missing.Count -gt 0) {
 
 # 源码目录必须在（这是本次事故的直接检点）
 $mustHave = @('src\state', 'src\cli', 'src\layers', 'src\host', 'src\probe', 'src\util', 'src\hud', 'src\report', 'src\score',
-              'assets\hooks', 'assets\frames', 'assets\bank', 'assets\armor.md',
+              'assets\hooks', 'assets\frames', 'assets\plugin', 'assets\bank', 'assets\armor.md',
               'assets\frames\eng.txt', 'assets\frames\fiction.txt', 'assets\frames\neutral.txt', 'assets\frames\home.txt',
               'profiles\hosts', 'bin', 'tests',
               'install.ps1', 'uninstall.ps1', 'verify.ps1', 'start-proxy.ps1', 'scripts\menu.ps1',

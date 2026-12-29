@@ -69,6 +69,7 @@ export const DEFAULTS = {
     escalateModel: '',
   },
   hud: { port: 50101 },
+  memembed: { enabled: true },
   shield: { windowMs: 300_000, maxEvents: 3, coolMs: 180_000 },
   ide: { preserveThirdParty: true },
   badge: { enabled: true },

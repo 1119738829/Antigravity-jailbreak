@@ -16,6 +16,7 @@ import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as cli from '../layers/cli.mjs'
 import * as plugin from '../layers/plugin.mjs'
+import * as memembed from '../layers/memembed.mjs'
 import * as update from '../layers/update.mjs'
 import { stopDivert } from './divert.mjs'
 import { signAppBundle } from '../util/platform.mjs'
@@ -100,6 +101,11 @@ export async function run(cfg, { flags }) {
 
   const pl = runStep('plugin', () => plugin.rollback(cfg))
   if (pl?.removed) log.ok('plugin: 已移除侧边栏插件')
+
+  try {
+    const mr = memembed.restore(cfg)
+    if (mr.supported && mr.procs?.length) log.ok(`memembed: 已还原 ${mr.procs.length} 个运行中进程内存模板`)
+  } catch {}
 
   const h = runStep('hooks', () => hooks.rollback(cfg))
   log.ok('hooks: 处理 ' + (Array.isArray(h) ? h.length : 0) + ' 个目标')

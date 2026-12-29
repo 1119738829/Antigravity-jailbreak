@@ -61,6 +61,7 @@ async function main(argv) {
       case 'app': return (await import('../src/cli/app.mjs')).run(cfg, { flags, opts, rest })
       case 'badge': return (await import('../src/cli/badge.mjs')).run(cfg, { flags, opts, rest })
       case 'hud': return (await import('../src/cli/hud.mjs')).run(cfg, { flags, opts, rest })
+      case 'memembed': return (await import('../src/cli/memembed.mjs')).run(cfg, rest[0], { flags, opts })
       default:
         log.error('未知命令: ' + cmd); log.raw(USAGE); return EXIT.FATAL
     }

@@ -13,6 +13,7 @@ import * as binary from '../layers/binary.mjs'
 import * as update from '../layers/update.mjs'
 import * as cli from '../layers/cli.mjs'
 import * as plugin from '../layers/plugin.mjs'
+import * as memembed from '../layers/memembed.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 import { readStamp, writeStamp } from '../state/stamp.mjs'
 import { ownDivertOn } from './divert.mjs'
@@ -144,6 +145,16 @@ function installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, r
       if (!nextLayers[name]) nextLayers[name] = { aligned: true, version: prof.version || null }
     }
     writeStamp(cfg, { version: prof.version || null, layers: nextLayers })
+  }
+
+  if (flags.apply && flags['zero-patch'] && cfg.memembed?.enabled !== false) {
+    try {
+      const mr = memembed.apply(cfg)
+      if (mr.supported && mr.procs?.length) {
+        const okCount = mr.procs.filter((p) => p.ok).length
+        log.ok(`memembed: 已为 ${okCount}/${mr.procs.length} 个运行中 language_server 注入内存模板`)
+      }
+    } catch {}
   }
 
   if (flags.json) { console.log(JSON.stringify({ applied: Boolean(flags.apply), pending, rows }, null, 2)); return pending && !flags.apply ? EXIT.ACTION : worst }

@@ -1,9 +1,9 @@
 {
     "name":  "agarmor",
-    "version":  "3.8.24",
+    "version":  "4.0.0",
     "private":  true,
     "type":  "module",
-    "description":  "Antigravity armor engine v3.6 · domain-isolated frames + account shield HUD + native mainAgent (--native) + l10n preservation + Windows/macOS/Linux full support",
+    "description":  "Antigravity armor engine v4.0 · zero-disk-patch CLOUD_CODE_URL + dynamic embed.FS memory redirection + native sidebar plugin + in-flight L5 + Antigravity 2.43.1+",
     "bin":  {
                 "agarmor":  "bin/agarmor.mjs"
             },

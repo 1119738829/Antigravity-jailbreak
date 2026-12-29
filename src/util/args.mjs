@@ -56,6 +56,7 @@ export const USAGE = `agarmor <command> [options]
   reanchor [--apply] [--accept=|--accept-all] 重锚流水线
   divert   <start|stop|status|run|watchdog> [--port=] [--mode=] [--watchdog] 改道代理
   hud      <status|reset|start> [--port=] [--json] 实时遥测 HUD 与风控熔断面板（50101）
+  memembed <scan|status|apply|restore> [--json] Go embed.FS 运行时内存重定向（零改盘）
   app      <status|start|stop|restart> [--cdp=9222] 宿主启停
   badge    <status|push|check>          角标与背景水印注入/自检
   update   <status|freeze|unfreeze> [--apply] [--with-hosts] 更新器冻结
