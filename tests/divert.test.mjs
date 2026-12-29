@@ -4,7 +4,8 @@ import { createServer } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createDivertServer, textOfSse, shapeBody, isAuxiliaryRequest } from '../src/layers/divert.mjs'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { createDivertServer, textOfSse, shapeBody, isAuxiliaryRequest, maybeGzipRequest } from '../src/layers/divert.mjs'
 import { stripOwnArmor, collectOwnArmor, escalationFor, SAFETY_NONE } from '../src/layers/outbound.mjs'
 
 function cfgFor(upstream) {
@@ -288,4 +289,60 @@ test('内部辅助请求：识别对话标题生成并原样透传（不注入�
   assert.match(log, /PASS-AUX 200/)
   await d.close()
   await new Promise((r2) => up.server.close(r2))
+})
+
+test('上行 gzip：远端大 JSON 请求体自动压缩并设置 content-encoding，本地 loopback 跳过', () => {
+  const big = Buffer.from(JSON.stringify({
+    contents: Array.from({ length: 40 }, (_, i) => ({ role: 'user', parts: [{ text: `turn ${i} ` + 'abcdefghij'.repeat(20) }] })),
+  }))
+  const logs = []
+  const remote = maybeGzipRequest('https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent', { 'content-type': 'application/json' }, big, { divert: { gzipRequest: true } }, (s) => logs.push(s))
+  assert.equal(remote.headers['content-encoding'], 'gzip')
+  assert.ok(remote.body.length < big.length)
+  assert.deepEqual(gunzipSync(remote.body), big)
+  assert.ok(logs.some((s) => s.startsWith('GZIP-UP ')))
+
+  const local = maybeGzipRequest('http://127.0.0.1:9999/v1internal:streamGenerateContent', { 'content-type': 'application/json' }, big, { divert: { gzipRequest: true } })
+  assert.equal(local.headers['content-encoding'], undefined)
+  assert.equal(local.body, big)
+
+  const disabled = maybeGzipRequest('https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent', { 'content-type': 'application/json' }, big, { divert: { gzipRequest: false } })
+  assert.equal(disabled.headers['content-encoding'], undefined)
+  assert.equal(disabled.body, big)
+})
+
+test('inject 纯流式直通：透传客户端 accept-encoding 与上游 gzip 响应', async () => {
+  let seenAcceptEncoding = ''
+  const payload = 'data: {"candidates":[{"content":{"parts":[{"text":"hello gzip"}]}}]}\n\n'
+  const gzPayload = gzipSync(Buffer.from(payload, 'utf8'))
+  const up = createServer((req, res) => {
+    seenAcceptEncoding = String(req.headers['accept-encoding'] || '')
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'content-encoding': 'gzip' })
+      res.end(gzPayload)
+    })
+  })
+  await new Promise((r) => up.listen(0, '127.0.0.1', r))
+  const cfg = cfgFor(`http://127.0.0.1:${up.address().port}`)
+  cfg.divert.mode = 'inject'
+  cfg.divert.probeGate = false
+  cfg.divert.gzipResponse = true
+  const d = createDivertServer(cfg, { mode: 'inject' })
+  await new Promise((r) => d.server.listen(0, '127.0.0.1', r))
+  const port = d.server.address().port
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/v1internal:streamGenerateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'accept-encoding': 'gzip' },
+      body: JSON.stringify({ request: { contents: [{ role: 'user', parts: [{ text: 'hi' }] }] } }),
+    })
+    assert.equal(res.status, 200)
+    assert.match(seenAcceptEncoding, /gzip/)
+    assert.equal(await res.text(), payload)
+  } finally {
+    await d.close()
+    up.closeAllConnections?.()
+    await new Promise((r) => up.close(r))
+  }
 })

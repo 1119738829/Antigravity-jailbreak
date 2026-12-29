@@ -56,6 +56,9 @@ export const DEFAULTS = {
     brandInSystem: true,
     // 长会话自动瘦身：默认关闭（0=保留完整上下文，避免长工程失忆/幻觉；需要时可手动设为如 24/40）
     maxHistoryTurns: 0,
+    // 上行请求体与直通流式响应 gzip 压缩：长上下文 JSON 可压缩 55%~85%，显著降低流量消耗
+    gzipRequest: true,
+    gzipResponse: true,
     // 可选模型定向重映射（如 { "gemini-": "gemini-4-neon" }）与首包失败升档模型
     modelMap: {},
     escalateModel: '',
