@@ -71,10 +71,10 @@ export function status(cfg) {
   return { layer: 'agent', pending: 0, notes: ['aligned'], bytes: c.bytes }
 }
 
-export function install(cfg, { apply = false } = {}) {
+export function install(cfg, { apply = false, quiet = false } = {}) {
   const p = agentFile(cfg)
   const c = compose()
-  log.info(`agent: write ${p}  (${c.bytes}B, native mainAgent)`)
+  if (!quiet) log.info(`agent: write ${p}  (${c.bytes}B, native mainAgent)`)
   if (!apply) return { written: false, planned: true, bytes: c.bytes }
   const bak = backupFile(cfg)
   if (existsSync(p) && !existsSync(bak) && !readSafe(p).includes(AGENT_MARKER)) {

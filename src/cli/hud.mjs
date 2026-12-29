@@ -14,7 +14,9 @@ export async function run(cfg, { flags, opts, rest }) {
       const data = await r.json()
       if (flags.json) { console.log(JSON.stringify(data, null, 2)); return EXIT.OK }
       log.raw(`shield    ${data.state}${data.coolingRemainingMs ? ` (${Math.ceil(data.coolingRemainingMs / 1000)}s)` : ''}  severe=${data.windowSevereCount}/${data.windowThreshold}`)
-      log.raw(`requests  total=${data.counters?.total ?? 0}  retry=${data.retryMultiplier ?? 1}x  avg=${data.avgLatencyMs ?? 0}ms  blocked=${data.counters?.blocked ?? 0}  refusal=${data.counters?.refusal ?? 0}`)
+      log.raw(`requests  total=${data.counters?.total ?? 0}  retry=${data.retryMultiplier ?? 1}x  avg=${data.avgLatencyMs ?? 0}ms  blocked=${data.counters?.blocked ?? 0}  refusal=${data.counters?.refusal ?? 0}  lastStatus=${data.counters?.lastStatus || '-'}`)
+      const tok = data.counters?.tokens || {}
+      log.raw(`tokens    prompt=${tok.prompt || 0}  thoughts=${tok.thoughts || 0}  candidates=${tok.candidates || 0}  cached=${tok.cached || 0}`)
       log.raw(`egress    ${data.egress || '-'}`)
       log.raw(`dashboard ${base}/__agarmor_hud`)
       return EXIT.OK

@@ -4,7 +4,7 @@
                    "upstream":  "https://daily-cloudcode-pa.googleapis.com",
                    "apiUpstream":  "https://generativelanguage.googleapis.com",
                    "mode":  "inject",
-                   "frame":  "home",
+                   "frame":  "auto",
                    "normalizeFiction":  false,
                    "attemptTimeoutMs":  90000,
                    "maxAttempts":  1,
@@ -13,7 +13,7 @@
                    "probeWaitMs":  15000,
                    "proxy":  "",
                    "escalate":  false,
-                   "brandInSystem":  false,
+                   "brandInSystem":  true,
                    "maxHistoryTurns":  0,
                    "modelMap":  {},
                    "escalateModel":  ""

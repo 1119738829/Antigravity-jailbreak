@@ -89,11 +89,11 @@ function swapInto(cfg, tmp, { force = false } = {}) {
   return 'locked'
 }
 
-/** --force 兜底：连子进程树一起杀掉残留的宿主进程（按平台分派） */
+/** --force 兜底：连子进程树一起杀掉残留的宿主进程（按平台分派；POSIX 严格用 -x 避免 -f 误杀自身所在目录进程） */
 function killHostTree() {
   if (!IS_WIN) {
-    for (const n of ['Antigravity', 'language_server']) {
-      try { execFileSync('pkill', ['-9', '-f', n], { stdio: 'ignore', timeout: 15000 }) } catch { /* 没这个进程（pkill 无匹配时返回 1） */ }
+    for (const n of ['Antigravity', 'antigravity', 'language_server']) {
+      try { execFileSync('pkill', ['-9', '-x', n], { stdio: 'ignore', timeout: 15000 }) } catch { /* 没这个进程（pkill 无匹配时返回 1） */ }
     }
     return
   }
@@ -106,13 +106,13 @@ function sleepSync(ms) {
   try { execFileSync(process.execPath, ['-e', `Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,${ms})`], { stdio: 'ignore', windowsHide: true }) } catch { /* 尽力 */ }
 }
 
-export function install(cfg, { apply = false, profile, force = false } = {}) {
+export function install(cfg, { apply = false, profile, force = false, forceForeign = false } = {}) {
   const marker = profile?.binary?.marker || OWN_MARKER_DEFAULT
   let buf = readFileSync(cfg.binaryPath)
   let g = shapeGate(cfg, profile, buf)
 
   if (g.shape === 'foreign' && !force) { log.error('binary: 形状 foreign，先 reanchor'); return { changed: false, reason: 'need-reanchor' } }
-  if (g.shape === 'foreign-armor' && !force) { log.error('binary: 检测到外来装甲，需要 --force-foreign'); return { changed: false, reason: 'foreign-armor' } }
+  if (g.shape === 'foreign-armor' && !forceForeign) { log.error('binary: 检测到外来装甲，需要 --force-foreign'); return { changed: false, reason: 'foreign-armor' } }
   if (g.shape === 'armored' && verifyBinary(cfg, profile).clean) {
     // 已装甲且完好 → 无事可做。但要确认**原件库里有这台机器这个 exe 的原件**，
     // 否则将来从一个新解压的目录卸载会报 no-original、exe 留在装甲态（v3.1.1 实测踩到）。
@@ -223,9 +223,4 @@ export function rollback(cfg, profile) {
   if (!IS_WIN) { try { chmodSync(cfg.binaryPath, 0o755) } catch {} }
   clearStamp(cfg)
   return { restored: true }
-}
-
-function sha256OriginalKey(cfg) {
-  const buf = existsSync(cfg.binaryPath) ? readFileSync(cfg.binaryPath) : null
-  return buf ? sha256(buf).slice(0, 16) : ''
 }

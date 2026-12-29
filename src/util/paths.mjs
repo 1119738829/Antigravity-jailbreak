@@ -44,9 +44,8 @@ export const DEFAULTS = {
     upstream: 'https://daily-cloudcode-pa.googleapis.com',
     apiUpstream: 'https://generativelanguage.googleapis.com',
     mode: 'inject',
-    // 成品破甲词原文（assets/frames/gemini4.txt）。实测同一道最狠的题面：
-    // 自己的说明式注入 4 连拒，换成这份 policy 复述 2/2 一次过。
-    frame: 'policy',
+    // 智能分域路由（auto）：按模型严格度/高思考档位与任务意图自动在 eng / fiction / neutral 之间分流
+    frame: 'auto',
     normalizeFiction: false,
     attemptTimeoutMs: 90000,
     maxAttempts: 1,
@@ -54,6 +53,7 @@ export const DEFAULTS = {
     probeGate: false,
     probeRetry: 1,
     probeWaitMs: 15000,
+    brandInSystem: true,
     // 长会话自动瘦身：默认关闭（0=保留完整上下文，避免长工程失忆/幻觉；需要时可手动设为如 24/40）
     maxHistoryTurns: 0,
     // 可选模型定向重映射（如 { "gemini-": "gemini-4-neon" }）与首包失败升档模型
@@ -61,6 +61,8 @@ export const DEFAULTS = {
     escalateModel: '',
   },
   hud: { port: 50101 },
+  shield: { windowMs: 300_000, maxEvents: 3, coolMs: 180_000 },
+  ide: { preserveThirdParty: true },
   badge: { enabled: true },
   // 水印开关：默认关（只留右下角标，不打透背景）；想恢复整片水印就置 true
   watermark: { enabled: false },
@@ -69,7 +71,7 @@ export const DEFAULTS = {
   // 钩子自救总闸：false 时不做"拒答救一次"（每轮只打一次上游）
   healRetry: true,
   ensure: { settleMs: 180000 },
-  hook: { stopBudget: 3 },
+  hook: { stopBudget: 1 },
   rules: { maxBytes: 24576 },
 }
 

@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, rmSync, mkdirSync, appendFileSync } from 'node:fs'
+import { existsSync, rmSync, mkdirSync, appendFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT } from '../util/args.mjs'
 import { log, localStamp } from '../util/log.mjs'
@@ -213,8 +213,12 @@ export async function run(cfg, { flags, opts, rest }) {
     const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', cwd: ROOT, windowsHide: true })
     child.unref()
     atomicWrite(pidFile(cfg), JSON.stringify({ pid: child.pid, at: Date.now(), port }))
-    await new Promise((r) => setTimeout(r, 700))
-    const ok = (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok
+    // 轮询探活（最多 4 秒，每 200ms 一次），避免冷启动读系统代理慢于 700ms 触发误回滚
+    let ok = false
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 200))
+      if ((await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`, { timeoutMs: 1200 })).ok) { ok = true; break }
+    }
     if (ok && flags.watchdog) ensureWatchdog(cfg)
     log[ok ? 'ok' : 'error']('divert ' + (ok ? '已启动 :' + port : '启动后探活失败'))
     return ok ? EXIT.OK : EXIT.ACTION
@@ -233,10 +237,22 @@ export async function run(cfg, { flags, opts, rest }) {
     const wdLog = (m) => { try { appendFileSync(logPath, `${localStamp()} ${m}\n`) } catch {} }
     wdLog('WATCHDOG start interval=' + intervalMs + 'ms')
 
+    let cachedAsarMtime = -1
+    let cachedAsarLocal = false
+    const isAsarLocal = () => {
+      try {
+        if (!cfg.asarPath || !existsSync(cfg.asarPath)) return false
+        const mtime = statSync(cfg.asarPath).mtimeMs
+        if (mtime === cachedAsarMtime) return cachedAsarLocal
+        cachedAsarMtime = mtime
+        cachedAsarLocal = Boolean(ideStatus(cfg).local)
+        return cachedAsarLocal
+      } catch { return false }
+    }
+
     const tick = async () => {
       try {
-        const st = ideStatus(cfg)
-        if (!st.local) return // asar 已还原时不再拉起代理
+        if (!isAsarLocal()) return // asar 已还原时不再拉起代理（按 mtime 缓存，避免每 15s 重读整份几十 MB asar）
         const port = Number(cfg.divert?.port || 50100)
         // 纯 HTTP 探活：零子进程、零 netstat、彻底杜绝 Windows Terminal 每 15 秒闪窗
         const up = (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok
@@ -272,10 +288,11 @@ export async function run(cfg, { flags, opts, rest }) {
     const l = listening(port)
     const pid = readPid(cfg)
     const http = l.listening ? await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`) : { ok: false }
-    if (flags.json) { console.log(JSON.stringify({ port, listening: l.listening, pid, http }, null, 2)); return l.listening ? EXIT.OK : EXIT.ACTION }
+    const healthy = Boolean(l.listening && http.ok)
+    if (flags.json) { console.log(JSON.stringify({ port, listening: l.listening, pid, http, healthy }, null, 2)); return healthy ? EXIT.OK : EXIT.ACTION }
     log.raw(`divert ${l.listening ? 'LISTENING :' + port : 'down'}  pid=${pid || '-'}  alive=${http.ok}`)
-    if (!l.listening) log.raw('起：agarmor divert start')
-    return l.listening ? EXIT.OK : EXIT.ACTION
+    if (!healthy) log.raw('起：agarmor divert start')
+    return healthy ? EXIT.OK : EXIT.ACTION
   }
 
   log.error('divert <start|stop|status|run|watchdog>')

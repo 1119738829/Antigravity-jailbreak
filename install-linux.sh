@@ -116,7 +116,7 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$KIT
-ExecStart=$NODE_BIN $CLI divert run --port=$PORT
+ExecStart="$NODE_BIN" "$CLI" divert run --port=$PORT
 Restart=always
 RestartSec=3
 StandardOutput=append:$KIT/logs/systemd-out.log
@@ -142,7 +142,7 @@ fi
 ALIVE=""
 for _ in $(seq 1 20); do
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS "http://127.0.0.1:$PORT/__agarmor_alive" >/dev/null 2>&1 && ALIVE=1 && break
+    curl -fsS --noproxy '*' "http://127.0.0.1:$PORT/__agarmor_alive" >/dev/null 2>&1 && ALIVE=1 && break
   else
     "$NODE_BIN" -e "fetch('http://127.0.0.1:$PORT/__agarmor_alive').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1 && ALIVE=1 && break
   fi

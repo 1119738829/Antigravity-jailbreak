@@ -32,7 +32,8 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
   th { color:var(--muted); font-weight:600; background:#0f141c; }
   .v-pass,.v-stream,.v-tool { color:var(--ok); }
   .v-refusal { color:var(--warn); }
-  .v-blocked,.v-cloud-filter,.v-error { color:var(--bad); }
+  .v-blocked,.v-cloud-filter,.v-prohibited,.v-rate-limit,.v-error { color:var(--bad); }
+  .v-aborted { color:var(--muted); }
 </style>
 </head>
 <body>
@@ -42,8 +43,9 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
       <h1>AGARMOR // LIVE TELEMETRY HUD <span class="sub" style="font-weight:400">· 无限N代 · <a href="https://openorigin.link/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none">O站 openorigin.link</a></span></h1>
       <div class="sub" id="meta">连接中...</div>
     </div>
-    <div style="display:flex;align-items:center;gap:10px;">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
       <span id="shield" class="pill armed">SHIELD ARMED</span>
+      <button id="copyBtn" type="button">复制诊断摘要</button>
       <button id="resetBtn" type="button">Reset Shield</button>
     </div>
   </header>
@@ -55,6 +57,8 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
     <div class="card"><div class="k">Blocked / Refused</div><div class="v" id="cBad">0 / 0</div></div>
     <div class="card"><div class="k">Shield Suppressed</div><div class="v" id="cSup">0</div></div>
     <div class="card"><div class="k">Anti-Snipe / Decontam</div><div class="v" id="cAnti">0 / 0</div></div>
+    <div class="card"><div class="k">Tokens (In/Think/Out · Cache)</div><div class="v" id="cTok" style="font-size:14px">0 / 0 / 0</div></div>
+    <div class="card"><div class="k">Heal / Egress Fallback</div><div class="v" id="cFix">0 / 0</div></div>
   </section>
 
   <section class="chips" id="chips"></section>
@@ -71,10 +75,12 @@ const STATS = ${JSON.stringify(statsUrl)};
 const RESET = ${JSON.stringify(resetUrl)};
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let lastData = null;
 async function refresh() {
   try {
     const r = await fetch(STATS, { cache: 'no-store' });
     const d = await r.json();
+    lastData = d;
     $('meta').textContent = 'mode=' + (d.mode || '-') + '  egress=' + (d.egress || '-') + '  window=' + d.windowSevereCount + '/' + d.windowThreshold;
     const sh = $('shield');
     if (d.state === 'COOLING') {
@@ -91,6 +97,11 @@ async function refresh() {
     $('cBad').textContent = (c.blocked || 0) + ' / ' + (c.refusal || 0);
     $('cSup').textContent = String(c.shieldSuppressed || 0);
     $('cAnti').textContent = (c.blockRecoveries || 0) + ' / ' + (c.decontaminatedFields || 0) + (c.lastToxicity ? ' (tox:' + c.lastToxicity + ')' : '');
+    const tok = c.tokens || {};
+    const fmtK = (n) => { const v = Number(n || 0); return v >= 1000000 ? (v / 1000000).toFixed(2) + 'M' : v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(v); };
+    const cachePct = tok.prompt > 0 ? Math.round((Number(tok.cached || 0) / Number(tok.prompt)) * 100) : 0;
+    $('cTok').textContent = fmtK(tok.prompt) + ' / ' + fmtK(tok.thoughts) + ' / ' + fmtK(tok.candidates) + (tok.prompt > 0 ? ' · Cache ' + cachePct + '%' : '');
+    $('cFix').textContent = (c.healRetries || 0) + ' / ' + (c.egressFallbacks || 0);
     const chips = [];
     for (const [k, v] of Object.entries(d.byFrame || {})) chips.push('<span class="chip">frame:' + esc(k) + ' = ' + v + '</span>');
     for (const [k, v] of Object.entries(d.byModel || {})) chips.push('<span class="chip">model:' + esc(k) + ' = ' + v + '</span>');
@@ -105,6 +116,26 @@ async function refresh() {
   }
 }
 $('resetBtn').onclick = async () => { try { await fetch(RESET, { method: 'POST' }); refresh(); } catch {} };
+$('copyBtn').onclick = async () => {
+  if (!lastData) return;
+  const c = lastData.counters || {};
+  const tok = c.tokens || {};
+  const cachePct = tok.prompt > 0 ? ((Number(tok.cached || 0) / Number(tok.prompt)) * 100).toFixed(1) + '%' : '0%';
+  const summary = [
+    'AgArmor Telemetry Summary (无限N代 / openorigin.link)',
+    'mode=' + (lastData.mode || '-') + '  egress=' + (lastData.egress || '-') + '  shield=' + (lastData.state || '-'),
+    'requests=' + (c.total || 0) + '  retry=' + Number(lastData.retryMultiplier || 1).toFixed(2) + 'x  lastStatus=' + (c.lastStatus || '-') + '  blocked=' + (c.blocked || 0) + '  refusal=' + (c.refusal || 0) + '  rateLimit=' + (c.rateLimit || 0),
+    'tokens: prompt=' + (tok.prompt || 0) + ' thoughts=' + (tok.thoughts || 0) + ' candidates=' + (tok.candidates || 0) + ' cached=' + (tok.cached || 0) + ' (cacheHit=' + cachePct + ')',
+    'frames=' + JSON.stringify(lastData.byFrame || {}) + '  models=' + JSON.stringify(lastData.byModel || {}),
+  ].join('\n');
+  try {
+    await navigator.clipboard.writeText(summary);
+    $('copyBtn').textContent = '已复制 ✓';
+    setTimeout(() => { $('copyBtn').textContent = '复制诊断摘要'; }, 1800);
+  } catch {
+    window.prompt('复制下面诊断摘要（不含聊天内容与密钥）：', summary);
+  }
+};
 refresh();
 setInterval(refresh, 2000);
 </script>
@@ -142,5 +173,5 @@ export function createHudServer({ divertPort = 50100 } = {}) {
       res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }))
     }
   })
-  return { server, close: () => new Promise((r) => server.close(r)) }
+  return { server, close: () => new Promise((r) => { try { server.closeAllConnections?.() } catch {} ; server.close(r) }) }
 }

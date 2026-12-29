@@ -15,6 +15,7 @@ import * as cli from '../layers/cli.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 import { readStamp, writeStamp } from '../state/stamp.mjs'
 import { ownDivertOn } from './divert.mjs'
+import { probeHttp } from '../probe/alive.mjs'
 
 export const LAYERS = { baseline, rules, agent, hooks, ide, binary, cli, update }
 
@@ -30,7 +31,10 @@ export function parseLayers(opts, flags = {}) {
 export function run(cfg, { flags, opts }) {
   const layers = parseLayers(opts, flags)
   const workspaces = opts.workspaces ? String(opts.workspaces).split(',').filter(Boolean) : []
-  const prof = loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
+  const needsHostProfile = layers.some((l) => ['ide', 'binary', 'cli'].includes(l))
+  const prof = needsHostProfile
+    ? loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
+    : { ok: false, version: null, profile: null }
   if (prof.adaptedFrom) log.ok(`profile: 自动重锚适配 ${prof.version}（源自 ${prof.adaptedFrom}，覆盖 ${(prof.coverage * 100).toFixed(1)}%）`)
   let pending = 0
   let worst = EXIT.OK
@@ -45,19 +49,39 @@ export function run(cfg, { flags, opts }) {
   return installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, rows })
 }
 
+/**
+ * 为 ide 改道选定 divert 端口：
+ *  - 本目录代理在跑 → 沿用
+ *  - 端口上是旧版本/旧解压目录的 agarmor 代理（/__agarmor_alive 返回 200）→ 保留原端口，
+ *    交由后续 divert start 原地接管替换，避免每次升级解压新目录都顺延 50100→50101→50102 堆僵尸进程
+ *  - 被其它第三方软件占用 → 顺延到空闲端口并写回配置
+ */
+export async function resolveInstallPort(cfg, { apply = false } = {}) {
+  const own = await ownDivertOn(cfg)
+  if (own.ours) return { free: true, port: own.port, changed: false, why: 'own-running' }
+  const want = Number(cfg.divert?.port || 50100)
+  const alive = await probeHttp(`http://127.0.0.1:${want}/__agarmor_alive`, { timeoutMs: 1200 })
+  if (alive.ok && alive.status === 200) {
+    return { free: true, port: want, changed: false, why: 'foreign-agarmor-takeover' }
+  }
+  return ensureFreePort(cfg, { apply })
+}
+
 async function ensurePortThenInstall(cfg, ctx) {
   const { flags } = ctx
-  // 自己的代理还在配置端口上跑 → 直接沿用，别把自己当冲突顺延（重跑安装是常规动作）
-  const own = await ownDivertOn(cfg)
-  if (own.ours) {
-    log.info('divert: 本目录代理已在跑，端口 ' + own.port + ' 沿用')
+  const r = await resolveInstallPort(cfg, { apply: Boolean(flags.apply) })
+  if (r.why === 'own-running') {
+    log.info('divert: 本目录代理已在跑，端口 ' + r.port + ' 沿用')
     return installLayers(cfg, ctx)
   }
-  const r = await ensureFreePort(cfg, { apply: Boolean(flags.apply) })
-  if (!r.free) {
-    log.error('divert: 找不到可用端口（' + (r.error || 'no-free-port') + '）—— 先关掉占用端口的程序')
-    ctx.worst = EXIT.ACTION
+  if (r.why === 'foreign-agarmor-takeover') {
+    log.info('divert: 端口 ' + r.port + ' 上是旧副本代理 → 保留端口交由 divert start 原地接管（避免顺延堆僵尸）')
     return installLayers(cfg, ctx)
+  }
+  if (!r.free) {
+    log.error('divert: 找不到可用端口（' + (r.error || 'no-free-port') + '）—— 先关掉占用端口的程序（拒绝改写 app.asar 以防掉登录）')
+    if (flags.json) console.log(JSON.stringify({ applied: false, pending: 1, error: r.error || 'no-free-port', rows: ctx.rows }, null, 2))
+    return EXIT.ACTION
   }
   if (r.changed) {
     // 新端口要立刻生效到本次安装的后续各层
@@ -108,7 +132,7 @@ function installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, r
   if (flags.apply && bundleChanged) {
     const s = signAppBundle(cfg)
     if (s.ok) log.ok('sign: 已 ad-hoc 重签 ' + s.bundle)
-    else if (!s.skipped) log.error('sign: 重签失败（应用将无法启动）：' + s.err)
+    else if (!s.skipped) { log.error('sign: 重签失败（应用将无法启动）：' + s.err); worst = Math.max(worst, EXIT.ACTION) }
   }
 
   if (flags.apply && worst === EXIT.OK) {

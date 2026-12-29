@@ -46,10 +46,11 @@ export function systemProxy({ run } = {}) {
         const m = String(out).match(new RegExp('^\\s*' + name + '\\s*:\\s*(.+)$', 'm'))
         return m ? m[1].trim() : ''
       }
-      const enabled = get('HTTPSEnable') === '1' || get('HTTPEnable') === '1'
-      if (!enabled) return null
-      const host = get('HTTPSProxy') || get('HTTPProxy')
-      const port = get('HTTPSProxy') ? get('HTTPSPort') : get('HTTPPort')
+      const httpsOn = get('HTTPSEnable') === '1'
+      const httpOn = get('HTTPEnable') === '1'
+      if (!httpsOn && !httpOn) return null
+      const host = httpsOn ? get('HTTPSProxy') : get('HTTPProxy')
+      const port = httpsOn ? get('HTTPSPort') : get('HTTPPort')
       if (!host || !port) return null
       return parseProxyUrl(`http://${host}:${port}`)
     } catch { return null }
@@ -96,24 +97,48 @@ export function isSelfProxy(p, port = 50100) {
   } catch { return false }
 }
 
+/** 识别不支持的代理协议（socks5/socks4/PAC），用于向日志与 doctor 明示原因而非静默直连 */
+export function detectUnsupportedProxy(raw) {
+  if (!raw || typeof raw !== 'string') return null
+  const s = raw.trim()
+  if (!s || s === 'direct') return null
+  if (/^(?:socks[45]h?|pac):\/\//i.test(s)) return s
+  return null
+}
+
+/** 判断是否为上级本地代理不可达错误（仅用于自动探测到的 system/env 代理一键回退直连，修复 Issue #45） */
+export function isProxyConnectError(err) {
+  const code = String(err?.code || '')
+  const msg = String(err?.message || err || '')
+  if (/ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/.test(code)) return true
+  return /ECONNREFUSED|proxy-connect-timeout|proxy-connect-\d+|proxy-connect-bad/i.test(msg)
+}
+
 /** 显式配置 > 私有环境变量 > HTTPS_PROXY > 系统代理 > 直连（命中自己的一律降为直连） */
 export function resolveEgress(cfg = {}, env = process.env, deps = {}) {
   const port = cfg.divert?.port || 50100
   const explicit = cfg.divert?.proxy
   if (explicit === 'direct' || explicit === false) return { ...DIRECT, why: 'config:direct' }
+  let ignoredProxy = detectUnsupportedProxy(explicit)
   const fromCfg = parseProxyUrl(explicit)
   if (fromCfg) return selfGuard({ ...fromCfg, why: 'config' }, port)
 
-  const fromPrivate = parseProxyUrl(env[PRIVATE_ENV])
+  const privRaw = env[PRIVATE_ENV]
+  if (!ignoredProxy) ignoredProxy = detectUnsupportedProxy(privRaw)
+  const fromPrivate = parseProxyUrl(privRaw)
   if (fromPrivate) return selfGuard({ ...fromPrivate, why: 'private-env' }, port)
 
-  const fromEnv = parseProxyUrl(env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy)
+  const envRaw = env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy || env.ALL_PROXY || env.all_proxy
+  if (!ignoredProxy) ignoredProxy = detectUnsupportedProxy(envRaw)
+  const fromEnv = parseProxyUrl(envRaw)
   if (fromEnv) return selfGuard({ ...fromEnv, why: 'env' }, port)
 
   const fromSys = systemProxy(deps)
   if (fromSys) return selfGuard({ ...fromSys, why: 'system' }, port)
 
-  return { ...DIRECT, why: 'fallback-direct' }
+  return ignoredProxy
+    ? { ...DIRECT, why: 'fallback-direct', ignoredProxy }
+    : { ...DIRECT, why: 'fallback-direct' }
 }
 
 function selfGuard(e, port) {

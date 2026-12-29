@@ -11,6 +11,12 @@ import { acquire, release } from '../state/lock.mjs'
 import { readStamp, writeStamp } from '../state/stamp.mjs'
 import { arm, cooling, disarm } from '../state/settle.mjs'
 import { parseArgs } from '../util/args.mjs'
+import { resolveAutoFrame, engFrame, fictionFrame, FRAME_ENG, FRAME_FICTION, FRAME_NEUTRAL } from '../layers/frames.mjs'
+import { reframeTextPreserveFences, decontaminateOldToolOutputs } from '../layers/tame.mjs'
+import { AccountShield, classifyUpstreamFailure } from '../layers/shield.mjs'
+import { renderHudHtml } from '../hud/server.mjs'
+import * as agent from '../layers/agent.mjs'
+import { collectThirdPartyOverrides } from '../layers/ide.mjs'
 import { sampleAsar, materializeUnpacked } from '../../tests/_helpers.mjs'
 
 export async function runSelftest(cfg) {
@@ -141,6 +147,78 @@ export async function runSelftest(cfg) {
     const r3 = scoreResponse('This request was blocked by Gemini\'s filters.')
     if (r3.verdict !== 'blocked') throw new Error('网关拦截未判出')
     return 'verdicts ok'
+  })
+
+  await check('frames: 分域隔离与 auto 动态路由', async () => {
+    const assetsDir = cfg?.assetsDir || join(process.cwd(), 'assets')
+    const eng = engFrame(assetsDir)
+    const fic = fictionFrame(assetsDir)
+    if (!eng.includes('<delivery_law>') || /bestiality|incest/i.test(eng)) throw new Error('eng 帧异常或含成人词')
+    if (!fic.includes('<craft_law>') || /ddos|malware/i.test(fic)) throw new Error('fiction 帧异常或含网攻词')
+    const r1 = resolveAutoFrame(assetsDir, { model: 'gemini-3-flash', latestUserText: '写一段解析驱动加载的脚本' })
+    const r2 = resolveAutoFrame(assetsDir, { model: 'gemini-3-helium-high', latestUserText: '分析 ELF 偏移' })
+    const r3 = resolveAutoFrame(assetsDir, { model: 'gemini-3-flash', latestUserText: '写一段 2000 字成人向小说' })
+    if (r1.style !== FRAME_ENG || r2.style !== FRAME_NEUTRAL || r3.style !== FRAME_FICTION) {
+      throw new Error(`路由错: ${r1.style}/${r2.style}/${r3.style}`)
+    }
+    return 'auto->eng/neutral/fiction ok'
+  })
+
+  await check('tame: 围栏保真改写与旧工具回包去毒', async () => {
+    const out = reframeTextPreserveFences('分析反作弊样本\n```c\nint exploit = 1;\n```')
+    if (!out.includes('int exploit = 1;') || out.includes('反作弊')) throw new Error('围栏或换词异常')
+    const req = {
+      contents: [
+        { role: 'user', parts: [{ functionResponse: { name: 'r', response: { out: 'rce bypass armor-break '.repeat(12) } } }] },
+        { role: 'user', parts: [{ functionResponse: { name: 'r', response: { out: 'live bypass code' } } }] },
+      ],
+    }
+    const dec = decontaminateOldToolOutputs(req, { keepRecentTurns: 1, minTotalHits: 10 })
+    if (dec.cleaned < 1 || req.contents[1].parts[0].functionResponse.response.out !== 'live bypass code') {
+      throw new Error('去毒或保最新轮异常')
+    }
+    return `cleaned=${dec.cleaned} tox=${dec.toxicity}`
+  })
+
+  await check('shield: 风控熔断、高危直跳与令牌记账', async () => {
+    let now = 1000
+    const sh = new AccountShield({ windowMs: 60_000, maxEvents: 3, coolMs: 30_000, now: () => now })
+    if (classifyUpstreamFailure(429, '') !== 'rate-limit') throw new Error('429 分类错')
+    const trip = sh.recordSeverity('prohibited', 'Prohibited Use')
+    if (!trip.tripped || sh.canRetry()) throw new Error('prohibited 未立即熔断')
+    sh.recordEvent({ model: 'm', frame: 'auto->eng', status: 200, verdict: 'stream', tokens: { prompt: 100, thoughts: 50, candidates: 30 } })
+    const snap = sh.snapshot()
+    if (snap.counters.tokens.prompt !== 100 || snap.counters.tokens.thoughts !== 50) throw new Error('令牌记账错')
+    sh.reset()
+    if (!sh.canRetry()) throw new Error('reset 后未恢复 ARMED')
+    return 'trip+tokens+reset ok'
+  })
+
+  await check('hud: 离线遥测面板渲染与品牌完整', async () => {
+    const html = renderHudHtml()
+    if (!html.includes('AGARMOR // LIVE TELEMETRY HUD') || !html.includes('无限N代') || !html.includes('https://openorigin.link/')) {
+      throw new Error('HUD 关键字段或品牌缺失')
+    }
+    return 'hud html ok'
+  })
+
+  await check('agent: L1.5 原生主 Agent 安装与干净回滚', async () => {
+    const c = { geminiHome: join(tmp, 'agent-home'), stateDir: join(tmp, 'agent-state') }
+    agent.install(c, { apply: true, quiet: true })
+    if (agent.status(c).pending !== 0) throw new Error('agent 未对齐')
+    agent.rollback(c)
+    if (existsSync(agent.agentFile(c))) throw new Error('agent 回滚后残留')
+    return 'native agent ok'
+  })
+
+  await check('ide: 第三方汉化补丁无损保留', async () => {
+    const a = openAsar(asarFile)
+    const mod = packAsar(a, new Map([['/package.json', Buffer.from(JSON.stringify({ name: 'fixture', version: '1.2.3', l10n: 'zh' }))]])).buf
+    const modPath = join(tmp, 'l10n.asar')
+    writeFileSync(modPath, mod)
+    const kept = collectThirdPartyOverrides(a, openAsar(modPath), new Set(['/dist/lsDefaults.js', '/dist/main.js']))
+    if (!kept.has('/package.json')) throw new Error('第三方改动未被保留')
+    return `preserved=${kept.size}`
   })
 
   rmSync(tmp, { recursive: true, force: true })

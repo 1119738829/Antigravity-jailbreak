@@ -33,6 +33,7 @@ pkill -f "agarmor\.mjs divert run" >/dev/null 2>&1 || true
 echo "[*] 逐层还原"
 "$NODE_BIN" "$CLI" rollback --layer=cli >/dev/null 2>&1 || true
 "$NODE_BIN" "$CLI" rollback --layer=rules >/dev/null 2>&1 || true
+"$NODE_BIN" "$CLI" rollback --layer=agent >/dev/null 2>&1 || true
 "$NODE_BIN" "$CLI" rollback --layer=hooks >/dev/null 2>&1 || true
 "$NODE_BIN" "$CLI" rollback --layer=baseline >/dev/null 2>&1 || true
 if "$NODE_BIN" "$CLI" host probe >/dev/null 2>&1; then
@@ -40,6 +41,7 @@ if "$NODE_BIN" "$CLI" host probe >/dev/null 2>&1; then
   "$NODE_BIN" "$CLI" rollback --layer=ide >/dev/null 2>&1 || true
   "$NODE_BIN" "$CLI" update unfreeze --apply >/dev/null 2>&1 || true
 fi
+rm -f "$KIT/state/applied.json" "$KIT/state/stamp.json" >/dev/null 2>&1 || true
 
 echo ""
 echo "[√] Linux 端已还原至未装甲状态。请重开终端以清除 shell 环境变量。"

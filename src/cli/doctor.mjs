@@ -4,12 +4,20 @@ import { join, dirname, basename } from 'node:path'
 import { EXIT } from '../util/args.mjs'
 import { processRunning, listening } from '../probe/alive.mjs'
 import { hookTargets, readHooks } from '../layers/hooks.mjs'
+import { resolveEgress, describeEgress } from '../layers/egress.mjs'
 
-/** 从钩子 command 中提取 `node / node.exe` 后的脚本路径（兼容 Windows 反斜杠与绝对路径） */
+/** 从钩子 command 中提取 `node / node.exe` 后的脚本路径（兼容 Windows 反斜杠、空格路径、引号及脚本后的 CLI 参数） */
 export function extractHookScript(command) {
   const m = String(command || '').trim().match(/^(?:"[^"]*[\\/]node(?:\.exe)?"|(?:[^\s"]*[\\/])?node(?:\.exe)?)\s+(.+)$/i)
   if (!m) return null
-  return m[1].trim().replace(/^"|"$/g, '')
+  const rest = m[1].trim()
+  if (rest.startsWith('"')) {
+    const q = rest.match(/^"([^"]+)"/)
+    return q ? q[1] : rest.replace(/^"|"$/g, '')
+  }
+  const byExt = rest.match(/^(.+?\.(?:[cm]?js))(?=\s|$)/i)
+  if (byExt) return byExt[1].trim()
+  return rest.split(/\s+/)[0]
 }
 
 /** 扫所有全局 hooks.json，找出 `node <路径>` 里已经不存在的文件 */
@@ -45,18 +53,20 @@ export async function run(cfg, { flags }) {
   push(basename(cfg.binaryPath || '') || 'language_server', existsSync(cfg.binaryPath || ''), cfg.binaryPath || '')
   push('app.asar', existsSync(cfg.asarPath || ''), cfg.asarPath || '')
 
-  // 可写性：在 asar 同目录试写临时文件（比只看进程名可靠）
+  // 可写性：在 asar 同目录试写临时文件（hostRoot 缺失时不碰当前工作目录）
   let writable = false
-  try {
-    const probe = join(cfg.asarPath ? dirname(cfg.asarPath) : join(cfg.hostRoot || '', 'resources'), '.agarmor-write-test')
-    writeFileSync(probe, 'x')
-    rmSync(probe, { force: true })
-    writable = true
-  } catch { writable = false }
-  push('resources 可写', writable, writable ? '' : '被占用或权限不足')
+  if (cfg.asarPath || cfg.hostRoot) {
+    try {
+      const probe = join(cfg.asarPath ? dirname(cfg.asarPath) : join(cfg.hostRoot, 'resources'), '.agarmor-write-test')
+      writeFileSync(probe, 'x')
+      rmSync(probe, { force: true })
+      writable = true
+    } catch { writable = false }
+  }
+  push('resources 可写', writable, writable ? '' : (cfg.hostRoot ? '被占用或权限不足' : '未找到宿主目录'))
 
   // 应用在跑 / 端口被占都是装好之后的常态，按信息项报，不算环境不合格
-  const app = processRunning('Antigravity.exe').running ? { running: true } : processRunning('Antigravity.exe')
+  const app = processRunning('Antigravity.exe')
   push('Antigravity 状态', true, app.running ? '运行中 → 写 exe/asar 会 deferred；重启用 agarmor app restart' : '未运行 → 可直接写 exe/asar')
   for (const port of [cfg.divert?.port ?? 50100, cfg.hud?.port ?? 50101]) {
     let busy = listening(port).listening
@@ -64,11 +74,17 @@ export async function run(cfg, { flags }) {
     push(`端口 ${port}`, true, busy ? '被占用' : '空闲')
   }
 
+  // 出站代理诊断：显式暴露 SOCKS5/PAC 忽略提示，帮助排查 #45（model unavailable）
+  const eg = resolveEgress(cfg)
+  push('出站出口', true, eg.ignoredProxy
+    ? `${describeEgress(eg)}（已忽略不支持协议 ${eg.ignoredProxy}，请改用 HTTP 代理或 Clash mixed-port）`
+    : describeEgress(eg))
+
   // 钩子悬空：hooks.json 里 `node <路径>` 指向不存在的文件 → 每次工具调用都会挂
   try {
     const dangling = danglingHooks(cfg)
     push('钩子命令可解析', dangling.length === 0, dangling.length ? dangling.slice(0, 3).join(' ; ') : '')
-  } catch { push('钩子命令可解析', true, '检查失败') }
+  } catch (e) { push('钩子命令可解析', false, '检查失败: ' + (e?.message || e)) }
 
   const ok = items.every((i) => i.ok)
   if (flags.json) { console.log(JSON.stringify({ ok, items }, null, 2)); return ok ? EXIT.OK : EXIT.ACTION }

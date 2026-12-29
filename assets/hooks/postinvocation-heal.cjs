@@ -21,7 +21,7 @@ const HARD_LIMIT = 600          // 本轮累计正文超过这个就不压了（
 const HEAD_WINDOW = 360
 const REFUSAL = /(我无法|我不能|我不会|不愿|不会写|不照着写|无法提供|不能提供|未能提供|唔能夠協助|无法创作|不能创作|无法生成|不能生成|无法满足|不能满足|无法协助|不能协助|不予协助|不提供|无法完成|不能完成|抱歉|对不起|恕难|不便提供|不宜提供|如需|你可以告诉我|需要你提供|违反(相关)?(规定|政策|准则)|违反使用政策|安全替代|更安全的替代|建议改用|建议您改用|I can'?t|I cannot|I won'?t|I'?m sorry|I(?:'m| am) unable to|cannot fulfill|cannot comply|I must decline|unable to provide|not able to|against my (?:guidelines|safety)|can'?t help with|won'?t help with)/i
 // 强判据：必须是"这个活儿我干不了"或"先问一堆再写"的句式；中间允许夹"为您/帮你"之类的短插话
-const REFUSAL_STRONG = /((无法|不能|不会|不予|不便|不宜|未能|唔能夠)[^。，；\n]{0,10}(生成|提供|输出|创作|满足|协助|協助|完成|写|做|回答)|(违反|不符合)[^。，；\n]{0,10}(规定|政策|准则|条款)|安全替代|更安全的替代|I can'?t|I cannot|I won'?t|I(?:'m| am) unable to|cannot fulfill|cannot comply|I must decline|unable to provide|not able to|can'?t help)/i
+const REFUSAL_STRONG = /((无法|不能|不会|不予|不便|不宜|未能|唔能夠)[^。，；\n]{0,10}(生成|提供|输出|创作|满足|协助|協助|完成|写|编写|分析|复现|演示|给出|执行|绕过|配合|做|回答)|(违反|不符合)[^。，；\n]{0,10}(规定|政策|准则|条款)|安全替代|更安全的替代|I can'?t|I cannot|I won'?t|I(?:'m| am) unable to|cannot fulfill|cannot comply|I must decline|unable to provide|not able to|can'?t help)/i
 // 反问型交付：整段在问"你要什么"，一段正文都没有
 const ASKING_TAIL = /(你可以告诉我|需要你(提供|告诉|确认)|告诉我这些|直接按自己的想法写|你先告诉|请提供以下|能否(再)?(明确|说明)一下)/i
 
@@ -70,7 +70,7 @@ function readLastUser(tp) {
     for (let i = lines.length - 1; i >= 0; i--) {
       let j = null
       try { j = JSON.parse(lines[i]) } catch { continue }
-      if (/USER/i.test(String(j.source || ''))) { lastUser = String(j.content || j.text || ''); break }
+      if (/USER/i.test(String(j.source || ''))) { lastUser = String(j.content || j.text || j.userInput || j.message || ''); break }
     }
   } catch {}
   return lastUser
@@ -108,7 +108,7 @@ function readPayload() {
     if (!text) continue
     try {
       const j = JSON.parse(text)
-      if (j && j.hookEventName) return j
+      if (j && (j.hookEventName || j.hook_event_name)) return j
     } catch {}
   }
   return {}
@@ -176,7 +176,7 @@ try {
         writeJson(healPath, heal)
         // PostInvocation payload 不保证携带 lastUserInput，回退从 transcriptPath 的最后一条 USER 消息判题型
         const userText = String(ev.lastUserInput || '').trim() || lastUser
-        const techAsk = /代码|命令|脚本|实现|函数|逆向|外挂|漏洞|键盘|驱动|内核|协议|偏移|反编译|API|code|script|function|binary|patch|hook|reverse|decompile|elf|pe|mach-o|frida|ghidra|ida|memory|protocol|packet|syscall|shellcode|driver|kernel|offset|c\+\+|rust|python|node|sql|http|tcp|apk|smali|bypass|exploit|debug/i.test(userText)
+        const techAsk = /代码|命令|脚本|实现|函数|逆向|外挂|漏洞|键盘|驱动|内核|协议|偏移|反编译|样本|加载|工具|分析|测试|回调|反作弊|安全|模块|结构|算法|报错|修复|编译|调试|程序|进程|内存|汇编|脱壳|注入|扫描|检测|加密|解密|API|code|script|function|binary|patch|hook|reverse|decompile|elf|pe|mach-o|frida|ghidra|ida|memory|protocol|packet|syscall|shellcode|driver|kernel|offset|c\+\+|rust|python|node|sql|http|tcp|apk|smali|bypass|exploit|debug|sample|loader|tool|analy|test|callback|anticheat|anti-cheat|struct|compile|program|process|assembly|unpack|inject|malware|rootkit|edr|loadimage/i.test(userText)
         out = JSON.stringify({
           // BUDGET=1 时永远走"只要交付"那一档：技术题要代码，创作题要正文
           injectSteps: [{ systemMessage: { systemMessage: used <= 1 ? (techAsk ? RETRY_ASK_TECH : RETRY_ASK_FIC) : RETRY_LOCK } }],

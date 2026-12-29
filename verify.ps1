@@ -20,6 +20,10 @@ $s2 = $LASTEXITCODE
 Write-Host ''
 & node $Cli divert status
 $s3 = $LASTEXITCODE
+if ($s3 -eq 0) {
+  Write-Host ''
+  & node $Cli hud status
+}
 Write-Host ''
 & node $Cli badge check
 $s4 = $LASTEXITCODE

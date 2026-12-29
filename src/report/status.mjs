@@ -16,6 +16,7 @@ import { MARK as BADGE_MARK } from '../layers/badge.mjs'
 import { processRunning } from '../probe/alive.mjs'
 import { listening } from '../probe/alive.mjs'
 import { detectByok, byokNote } from '../probe/byok.mjs'
+import { resolveEgress, describeEgress } from '../layers/egress.mjs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { IS_MAC, IS_WIN } from '../util/platform.mjs'
@@ -153,6 +154,10 @@ export function collectStatus(cfg) {
         : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'Antigravity')
     out.byok = detectByok(userData)
   } catch { out.byok = { detected: false, hits: [] } }
+  try {
+    const eg = resolveEgress(cfg)
+    out.egress = { desc: describeEgress(eg), kind: eg.kind, ignoredProxy: eg.ignoredProxy || null, frame: cfg.divert?.frame || 'auto' }
+  } catch { out.egress = null }
   return out
 }
 
@@ -176,6 +181,9 @@ export function statusLines(s) {
   const c = s.layers.cli
   if (c) L.push(`agy CLI   ${c.targets ? `目标=${c.targets}  env=${c.env?.block ? (c.env.pending ? '待更新' : '已改道') : '无'}` : '未检测到 agy'}`)
   L.push(`进程      app=${s.processes.app ? '运行中' : '停'}  ls=${s.processes.ls ? '在' : '无'}`)
+  if (s.egress) {
+    L.push(`出站      ${s.egress.desc}  frame=${s.egress.frame}${s.egress.ignoredProxy ? '  (忽略不支持协议 ' + s.egress.ignoredProxy + ')' : ''}`)
+  }
   L.push(`BYOK      ${s.byok?.detected ? '已启用' : '未检测到'}${s.byok?.detected ? '（长这样：' + s.byok.hits[0] + '）' : ''}`)
   if (s.reds.length) {
     L.push('')

@@ -78,7 +78,7 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
   const p = ymlPath(cfg)
   if (!existsSync(p)) { log.error('update: app-update.yml 不存在'); return { ok: false, reason: 'yml-missing' } }
 
-  setReadonly(p, false)
+  if (apply) setReadonly(p, false)
   const orig = readText(p)
   const alreadyFrozen = FROZEN_RE.test(orig)
 

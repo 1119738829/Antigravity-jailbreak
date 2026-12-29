@@ -5,8 +5,14 @@ import { planEdits } from '../host/anchors.mjs'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 
+const VALID_LAYERS = new Set(['binary', 'ide', 'baseline', 'rules', 'agent', 'hooks', 'cli'])
+
 export async function run(cfg, { flags, opts }) {
   const layer = opts.layer || null
+  if (layer && !VALID_LAYERS.has(layer)) {
+    log.error('未知层: ' + layer + '（可用：' + [...VALID_LAYERS].join('/') + '）')
+    return EXIT.FATAL
+  }
   const liteOnly = Boolean(flags.lite || flags.native)
   const prof = loadProfile(cfg)
   if (!prof.ok && !liteOnly && layer !== 'hooks' && layer !== 'agent' && layer !== 'rules' && layer !== 'baseline') {

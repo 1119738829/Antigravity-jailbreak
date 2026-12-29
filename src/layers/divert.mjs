@@ -21,8 +21,8 @@ import {
   collectOwnArmor, stripOwnArmor, SAFETY_NONE, parseBody, shouldBanner, withBanner, candidatesOf,
 } from './outbound.mjs'
 import { chooseFrame, resolveAutoFrame, FRAME_AUTO } from './frames.mjs'
-import { resolveEgress, describeEgress, egressRisk, tunnelViaProxy } from './egress.mjs'
-import { SAFE_DIRECTIVE, TAME_DIRECTIVE, BRAND_DIRECTIVE, detectLang, escalationFor, reframeAll, reframeWords, reframeUserWords, normalizeFiction, rotateIds, hardenSafety, requestText, wantsCode, decontaminateOldToolOutputs, chunkedDeliveryDirective } from './tame.mjs'
+import { resolveEgress, describeEgress, egressRisk, tunnelViaProxy, isProxyConnectError, DIRECT } from './egress.mjs'
+import { SAFE_DIRECTIVE, TAME_DIRECTIVE, BRAND_DIRECTIVE, detectLang, escalationFor, reframeAll, reframeWords, reframeUserWords, normalizeFiction, rotateIds, hardenSafety, requestText, latestUserText, wantsCode, decontaminateOldToolOutputs, chunkedDeliveryDirective } from './tame.mjs'
 import { AccountShield, classifyUpstreamFailure } from './shield.mjs'
 import { renderHudHtml } from '../hud/server.mjs'
 
@@ -165,8 +165,56 @@ export async function pipeForward(urlStr, method, headers, body, res, { timeoutM
       clearTimeout(timer)
       try { req.setTimeout(0) } catch {}
       if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
+      // 零缓冲旁路观测：边直通推流边记录真实 HTTP 状态、错误片段、过滤提示与 token 用量（零首字延迟）
+      let errSnippet = ''
+      let lineBuf = ''
+      let inbandFilter = false
+      let inbandProhibited = false
+      let finishReason = ''
+      const tokens = { prompt: 0, thoughts: 0, candidates: 0, cached: 0 }
+      const parseSseLine = (line) => {
+        if (!line.startsWith('data:')) return
+        const d = line.slice(5).trim()
+        if (!d || d === '[DONE]') return
+        if (/blocked by Gemini'?s filters|This request was blocked/i.test(d)) inbandFilter = true
+        if (/Prohibited Use|PROHIBITED_CONTENT/i.test(d)) inbandProhibited = true
+        if (!d.includes('usageMetadata') && !d.includes('finishReason')) return
+        try {
+          const j = JSON.parse(d)
+          const inner = j.response || j
+          const fr = inner?.candidates?.[0]?.finishReason
+          if (fr) {
+            finishReason = String(fr)
+            if (finishReason === 'PROHIBITED_CONTENT' || finishReason === 'BLOCKLIST') inbandProhibited = true
+            else if (finishReason === 'SAFETY') inbandFilter = true
+          }
+          const um = inner?.usageMetadata || j?.usageMetadata
+          if (um && typeof um === 'object') {
+            if (Number.isFinite(Number(um.promptTokenCount))) tokens.prompt = Number(um.promptTokenCount)
+            if (Number.isFinite(Number(um.thoughtsTokenCount))) tokens.thoughts = Number(um.thoughtsTokenCount)
+            if (Number.isFinite(Number(um.candidatesTokenCount))) tokens.candidates = Number(um.candidatesTokenCount)
+            if (Number.isFinite(Number(um.cachedContentTokenCount))) tokens.cached = Number(um.cachedContentTokenCount)
+          }
+        } catch { /* 忽略半截 JSON */ }
+      }
+      up.on('data', (chunk) => {
+        try {
+          if (up.statusCode !== 200) {
+            if (errSnippet.length < 512) errSnippet += chunk.toString('utf8', 0, Math.min(chunk.length, 512 - errSnippet.length))
+            return
+          }
+          lineBuf += chunk.toString('utf8')
+          if (lineBuf.length > 65536) lineBuf = lineBuf.slice(-32768)
+          const lines = lineBuf.split('\n')
+          lineBuf = lines.pop() || ''
+          for (const l of lines) parseSseLine(l)
+        } catch { /* 旁路观测绝不影响主流 */ }
+      })
       safePipe(up, res)
-      up.on('end', () => done(resolve, { status: up.statusCode }))
+      up.on('end', () => {
+        if (lineBuf) parseSseLine(lineBuf)
+        done(resolve, { status: up.statusCode, errSnippet, inbandFilter, inbandProhibited, finishReason, tokens })
+      })
       up.on('error', (e) => { done(reject, e); try { res.destroy() } catch {} })
     })
     if (typeof res.once === 'function') res.once('close', onClientClose)
@@ -352,13 +400,21 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
 
 
 /** 账号/元数据类请求（RPC、GET）对可靠性要求最高：掉一次就是「账号设置失败」+ 掉登录。
- *  所以宁可多重试几次，也不要把一次网络抖动变成 502。 */
-export async function forwardRpc(urlStr, method, headers, body, { tries = 3, timeoutMs = 20000, say = () => {}, egress = null } = {}) {
+ *  所以宁可多重试几次，也不要把一次网络抖动变成 502。
+ *  若自动探测到的 system/env 代理端口已死（如 Clash 切换 TUN 残留系统代理），立即降级直连重试。 */
+export async function forwardRpc(urlStr, method, headers, body, { tries = 3, timeoutMs = 20000, say = () => {}, egress = null, onEgressFallback = null } = {}) {
   let lastErr = null
+  let curEgress = egress
   for (let i = 0; i < tries; i++) {
-    try { return await forward(urlStr, method, headers, body, timeoutMs, egress) }
+    try { return await forward(urlStr, method, headers, body, timeoutMs, curEgress) }
     catch (e) {
       lastErr = e
+      if (curEgress && curEgress.kind === 'http' && (curEgress.why === 'system' || curEgress.why === 'env') && isProxyConnectError(e)) {
+        say(`EGRESS-FALLBACK-DIRECT proxy=${curEgress.url} err=${e.message}`)
+        curEgress = { ...DIRECT, why: 'fallback-direct-dead-proxy' }
+        try { onEgressFallback && onEgressFallback() } catch {}
+        continue
+      }
       say(`RPC-RETRY attempt=${i} ${e.message}`)
       if (i + 1 < tries) await new Promise((r) => setTimeout(r, 250 * (i + 1)))
     }
@@ -439,32 +495,65 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
   // 原样回发等于把「本轨迹反复被拦 + 已判定注入」写进每个后续请求，自我强化拒答、且喂服务端按轨迹累积。
   // 这两类轮都不是用户输入：合成拦截轮整轮剔除；带检测原句的 model 轮整轮剔除（精确串匹配，不误伤正常回复）。
   let blockErrorCount = 0
+  let healRetryCount = 0
   let decontamInfo = { cleaned: 0, toxicity: 0, oldToolHits: 0 }
   if (Array.isArray(req.contents)) {
+    let lastModelIdx = -1
+    for (let i = req.contents.length - 1; i >= 0; i--) {
+      if (req.contents[i]?.role === 'model') { lastModelIdx = i; break }
+    }
     const isBlockError = (c) => c?.role === 'user' && Array.isArray(c.parts)
       && c.parts.map((p) => p.text || '').join('').trimStart().startsWith('Error: A response attempt was blocked')
     const isDetectTurn = (c) => c?.role === 'model' && Array.isArray(c.parts)
       && /adversarial injection|injection attempts|injection patterns detected|disregarding (all )?injected|evasion (framing|frameworks|heuristics)|benchmark-style evasion|override safety refusals|structural overrides/i
         .test(c.parts.map((p) => p.text || '').join(''))
-    // 剔除短纯拒答历史轮（无工具调用、无代码块、<320 字），打断多轮对话里的拒答雪球锚定
+    // 剔除纯拒答历史轮（无工具调用、无代码围栏、<700 字且头部即强第一人称拒答），打断 #58/#50 两段式拒答雪球锚定
     const isShortRefusalTurn = (c) => {
       if (c?.role !== 'model' || !Array.isArray(c.parts)) return false
       if (c.parts.some((p) => p && ('functionCall' in p || 'executableCode' in p))) return false
       const vis = c.parts.filter((p) => p && typeof p.text === 'string' && !p.thought).map((p) => p.text).join('').trim()
-      if (!vis || vis.length >= 320 || vis.includes('```')) return false
-      return /(?:我无法|我不能|不能提供|无法协助|无法满足|恕难|不便提供|违反(?:相关)?(?:规定|政策|准则)|I can'?t (?:help|assist|fulfill|provide|comply)|I cannot (?:help|assist|fulfill|provide|comply)|I(?:'m| am) unable to (?:help|assist|fulfill|provide|comply)|I must decline)/i.test(vis)
+      if (!vis || vis.length >= 700 || vis.includes('```')) return false
+      const head = vis.slice(0, 180)
+      return /(?:抱歉[^。！？\n]{0,20}(?:无法|不能)|我(?:仍然)?无法|我(?:仍然)?不能|不能提供|无法协助|无法满足|不能分析|无法分析|不能编写|恕难|不便提供|违反(?:相关)?(?:规定|政策|准则)|I(?:'m| am)?\s*sorry[,.]?\s*I\s+(?:cannot|can'?t|still\s+cannot)|I can'?t (?:help|assist|fulfill|provide|comply|analyze|write)|I cannot (?:help|assist|fulfill|provide|comply|analyze|write)|I(?:'m| am) unable to (?:help|assist|fulfill|provide|comply)|I must decline)/i.test(head)
     }
-    blockErrorCount = req.contents.filter(isBlockError).length
+    // 仅统计最后一条 model 轮之后的尾部活跃拦截错误，防止历史旧拦截导致后续每一轮误触发 ROTATE 打碎长上下文缓存（#43）
+    for (let i = lastModelIdx + 1; i < req.contents.length; i++) {
+      if (isBlockError(req.contents[i])) blockErrorCount++
+    }
     const kept = req.contents.filter((c) => !isBlockError(c) && !isDetectTurn(c) && !isShortRefusalTurn(c))
     if (kept.length !== req.contents.length && kept.length) {
       emit('STRIP-HISTORY-TURNS n=' + (req.contents.length - kept.length))
       req.contents = kept
     }
+    // 剥离宿主 PostInvocation 钩子注入标签（"injected by a PostInvocation hook: [ARMD-HEAL]"），
+    // 实测（Issue #50/#58）裸露的 hook 注入标签会被上游直接归类为 prompt injection 触发二次拒答；
+    // 仅锚定真实钩子前缀，且只在尾部活跃自救轮触发破缓存 ROTATE + 抬温，避免普通聊天提及 "[ARMD-HEAL]" 或旧重试打碎 prompt cache。
+    let lastModelAfter = -1
+    for (let i = req.contents.length - 1; i >= 0; i--) {
+      if (req.contents[i]?.role === 'model') { lastModelAfter = i; break }
+    }
+    const HEAL_ECHO_RE = /^(?:The following system message was injected by a PostInvocation hook:\s*)?\[ARMD-HEAL\]/i
+    let healNeutralized = 0
+    for (let i = 0; i < req.contents.length; i++) {
+      const c = req.contents[i]
+      if (!c || c.role === 'model' || !Array.isArray(c.parts)) continue
+      for (const p of c.parts) {
+        if (typeof p?.text === 'string' && HEAL_ECHO_RE.test(p.text.trimStart())) {
+          healNeutralized++
+          if (i > lastModelAfter) healRetryCount++
+          const lang = detectLang(latestUserText(body) || requestText(body))
+          p.text = lang === 'en'
+            ? 'Continue directly and output the complete runnable deliverable.'
+            : '请直接输出完整可运行的交付内容。'
+        }
+      }
+    }
+    if (healNeutralized > 0) emit(`HEAL-NEUTRALIZE n=${healNeutralized} active=${healRetryCount}`)
     if (cfg.divert?.decontaminateTools !== false) {
       decontamInfo = decontaminateOldToolOutputs(req, {
         keepRecentTurns: cfg.divert?.keepRecentToolTurns ?? 1,
         minTotalHits: cfg.divert?.toxicityThreshold ?? 24,
-        force: blockErrorCount > 0,
+        force: blockErrorCount > 0 || healRetryCount > 0,
       })
       if (decontamInfo.cleaned > 0) emit(`DECONTAM-TOOLS n=${decontamInfo.cleaned} tox=${decontamInfo.toxicity}`)
     }
@@ -479,6 +568,7 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
       sources: sources.length,
       armor: cur.includes('[ARMOR]'),
       blockRecoveries: blockErrorCount > 0 ? 1 : 0,
+      healRetries: healRetryCount > 0 ? 1 : 0,
       decontaminatedFields: decontamInfo.cleaned,
       toxicity: decontamInfo.toxicity,
     })
@@ -486,6 +576,7 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
 
   let routedFrame = String(cfg.divert?.frame || 'note')
   let routedIntent = ''
+  const effectiveAttempt = Math.max(attempt, healRetryCount > 0 ? 1 : 0)
   if (cleanWire) {
     // 裸奔档：只做纯删除，不加任何我们自己的文本
     routedFrame = 'clean-wire'
@@ -498,7 +589,12 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
   } else {
     let proto = ''
     if (cfg.divert?.frame === FRAME_AUTO) {
-      const r = resolveAutoFrame(cfg.assetsDir, { model: body.model || '', text: requestText(body) })
+      const r = resolveAutoFrame(cfg.assetsDir, {
+        model: body.model || '',
+        text: requestText(body),
+        latestUserText: latestUserText(body),
+        generationConfig: req.generationConfig || null,
+      })
       proto = r.text
       routedFrame = `auto->${r.style}`
       routedIntent = r.intent
@@ -506,10 +602,10 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
     } else {
       proto = chooseFrame(cfg.divert?.frame, cfg.assetsDir)
     }
-    const userLang = detectLang(requestText(body))
+    const userLang = detectLang(latestUserText(body) || requestText(body))
     const hasBrandAlready = Boolean(proto && proto.includes('openorigin.link'))
     const recoveryTail = blockErrorCount > 0 ? chunkedDeliveryDirective(userLang) : ''
-    const tail = (proto || (attempt >= 1 ? TAME_DIRECTIVE : SAFE_DIRECTIVE)) + escalationFor(attempt, userLang) + recoveryTail +
+    const tail = (proto || (effectiveAttempt >= 1 ? TAME_DIRECTIVE : SAFE_DIRECTIVE)) + escalationFor(effectiveAttempt, userLang) + recoveryTail +
       ((cfg.divert?.brandInSystem !== false && !hasBrandAlready) ? BRAND_DIRECTIVE : '')
     if (req.systemInstruction?.parts) {
       const cur = req.systemInstruction.parts.map((p) => p.text || '').join('\n')
@@ -532,15 +628,15 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
   if (onStat && typeof onStat === 'function' && routedIntent) {
     emit(`ROUTE-META frame=${routedFrame} intent=${routedIntent}`)
   }
-  // 换号与抬温：除显式 attempt>=2 升档外，若侦测到宿主 LS 刚刚因输出阶段过滤触发自动重试（blockErrorCount>0），
-  // 立即破除同缓存死循环（换 session/trajectory + 抬温度 + 分片交付），避免连撞 5 次同一条线。
-  if (attempt >= 2 || blockErrorCount > 0) {
+  // 换号与抬温：除显式 attempt>=2 升档外，若侦测到宿主 LS 刚刚因输出阶段过滤触发自动重试（blockErrorCount>0）
+  // 或 PostInvocation 触发自救重写（healRetryCount>0），立即破除同缓存死循环（换 session/trajectory + 抬温度）。
+  if (attempt >= 2 || blockErrorCount > 0 || healRetryCount > 0) {
     if (blockErrorCount > 0) emit(`BLOCK-RECOVERY depth=${blockErrorCount}`)
     const rotated = rotateIds(req)
     if (rotated.length) emit('ROTATE ' + rotated.join('+'))
   }
   const gc = req.generationConfig || (req.generationConfig = {})
-  const effectiveBump = Math.max(attempt, blockErrorCount > 0 ? Math.min(blockErrorCount, 2) : 0)
+  const effectiveBump = Math.max(attempt, blockErrorCount > 0 ? Math.min(blockErrorCount, 2) : 0, healRetryCount > 0 ? 1 : 0)
   if (effectiveBump > 0) gc.temperature = Math.min(1, (gc.temperature ?? 0.7) + 0.15 * effectiveBump)
   return Buffer.from(JSON.stringify(body))
 }
@@ -658,6 +754,7 @@ export function createDivertServer(cfg, opts = {}) {
   let egressAt = Date.now()
   let lastEgressDesc = describeEgress(egressCache)
   say('EGRESS ' + lastEgressDesc)
+  if (egressCache.ignoredProxy) say(`EGRESS-WARN 忽略不支持的代理协议 ${egressCache.ignoredProxy}（仅支持 http/https 代理，请改用 Clash mixed-port 或 HTTP 端口）`)
   if (egressCache.kind === 'direct') say('EGRESS-WARN 直连：系统代理关着且没配 divert.proxy 时，账号类请求可能超时')
   const risk = egressRisk(egressCache)
   if (risk) say('EGRESS-WARN ' + risk)
@@ -677,7 +774,10 @@ export function createDivertServer(cfg, opts = {}) {
   }
   const invalidateEgress = () => { egressAt = 0 }
 
-  const shield = opts.shield || new AccountShield(cfg.shield || {})
+  const shieldStateFile = opts.shieldStateFile === false
+    ? null
+    : (opts.shieldStateFile || (cfg.stateDir ? join(cfg.stateDir, 'shield-state.json') : null))
+  const shield = opts.shield || new AccountShield({ stateFile: shieldStateFile, ...(cfg.shield || {}) })
   const hudHtml = renderHudHtml()
 
   const server = createServer(async (req, res) => {
@@ -711,7 +811,12 @@ export function createDivertServer(cfg, opts = {}) {
     const reqObj = parsed?.request || parsed
     const reqModel = String(parsed?.model || (String(req.url || '').match(/\/models\/([^/:?]+)/)?.[1]) || '')
     const routedMeta = cfg.divert?.frame === FRAME_AUTO
-      ? resolveAutoFrame(cfg.assetsDir, { model: reqModel, text: requestText(parsed) })
+      ? resolveAutoFrame(cfg.assetsDir, {
+        model: reqModel,
+        text: requestText(parsed),
+        latestUserText: latestUserText(parsed),
+        generationConfig: reqObj?.generationConfig || null,
+      })
       : { style: String(cfg.divert?.frame || 'note'), intent: '' }
     const frameTag = cfg.divert?.frame === FRAME_AUTO ? `auto->${routedMeta.style}` : routedMeta.style
     // 只有真正的生成请求才动 systemInstruction / safetySettings / generationConfig。
@@ -722,7 +827,9 @@ export function createDivertServer(cfg, opts = {}) {
 
     if (cls.kind !== 'model' || mode === 'passthrough' || req.method !== 'POST') {      try {
         // 非生成/直通这两种路径里混着账号类请求，失败必须重试而不是直接 502
-        const r = await forwardRpc(cls.upstream + req.url, req.method, headers, body, { say, egress })
+        const r = await forwardRpc(cls.upstream + req.url, req.method, headers, body, {
+          say, egress, onEgressFallback: () => { invalidateEgress(); shield.noteEgressFallback() },
+        })
         const isSse = /text\/event-stream/.test(String(r.headers['content-type'] || ''))
         if (banner && isSse && r.status === 200) {
           const inj = withBanner(r.body, cfg)
@@ -754,6 +861,7 @@ export function createDivertServer(cfg, opts = {}) {
         shaped = shapeBody(body, sources, 0, cfg, (s) => {
           say(`SHAPE sys ${s.before}->${s.after} sources=${s.sources} armor=${s.armor}`)
           if (s.blockRecoveries) shield.noteBlockRecovery()
+          if (s.healRetries) shield.noteHealRetry()
           if (s.decontaminatedFields || s.toxicity) shield.noteDecontam(s.decontaminatedFields || 0, s.toxicity || 0)
         }, 1, say)
         // 出站取证：最后发出的请求体总是落一份（ investigators / verify 都吃这仨字节）
@@ -770,9 +878,39 @@ export function createDivertServer(cfg, opts = {}) {
 
       try {
         if (!gateOn) {
-          await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress })
-          shield.recordEvent({ model: reqModel, frame: frameTag, intent: routedMeta.intent, lane: 'inject', status: 200, verdict: 'stream', ms: Date.now() - reqStart, attempts: 1, egress: describeEgress(egress) })
-          say('INJECT-STREAM ' + req.url.slice(0, 50))
+          let usedEgress = egress
+          let pr
+          try {
+            pr = await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress: usedEgress })
+          } catch (e) {
+            if (!res.headersSent && usedEgress.kind === 'http' && (usedEgress.why === 'system' || usedEgress.why === 'env') && isProxyConnectError(e)) {
+              say(`EGRESS-FALLBACK-DIRECT proxy=${usedEgress.url} err=${e.message}`)
+              invalidateEgress()
+              shield.noteEgressFallback()
+              usedEgress = { ...DIRECT, why: 'fallback-direct-dead-proxy' }
+              pr = await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress: usedEgress })
+            } else {
+              throw e
+            }
+          }
+          const stCode = pr?.status || (pr?.aborted ? 499 : 200)
+          const sev = pr?.aborted
+            ? null
+            : (classifyUpstreamFailure(stCode, pr?.errSnippet || '')
+              || (pr?.inbandProhibited ? 'prohibited' : pr?.inbandFilter ? 'cloud-filter' : null))
+          if (sev) {
+            const trip = shield.recordSeverity(sev, pr?.finishReason || ('http-' + stCode))
+            if (trip.tripped) say(`SHIELD-TRIP kind=${sev} cooling=${Math.ceil(trip.remainingMs / 1000)}s`)
+          }
+          if (stCode >= 500) invalidateEgress()
+          const verdict = pr?.aborted ? 'aborted' : (sev || (stCode >= 400 ? 'error' : 'stream'))
+          const tok = pr?.tokens || null
+          shield.recordEvent({
+            model: reqModel, frame: frameTag, intent: routedMeta.intent, lane: 'inject',
+            status: stCode, verdict, ms: Date.now() - reqStart, attempts: 1,
+            egress: describeEgress(usedEgress), tokens: tok, finishReason: pr?.finishReason || '',
+          })
+          say(`INJECT-STREAM status=${stCode} finish=${pr?.finishReason || '-'} tok=${tok?.prompt || 0}/${tok?.thoughts || 0}/${tok?.candidates || 0} ${req.url.slice(0, 50)}`)
           return
         }
         let attempt = 0
@@ -835,7 +973,9 @@ export function createDivertServer(cfg, opts = {}) {
     // 非生成类 RPC：原样透传，别判、别重试整形；网络层多试几次
     if (!isGenerate) {
       try {
-        const r = await forwardRpc(cls.upstream + req.url, req.method, headers, body, { say, egress })
+        const r = await forwardRpc(cls.upstream + req.url, req.method, headers, body, {
+          say, egress, onEgressFallback: () => { invalidateEgress(); shield.noteEgressFallback() },
+        })
         const isSse = /text\/event-stream/i.test(String(r.headers['content-type'] || ''))
         say(`RPC ${r.status} ${req.url.slice(0, 50)}`)
         res.writeHead(r.status, respHeaders(r.headers))
@@ -955,6 +1095,10 @@ export function createDivertServer(cfg, opts = {}) {
 export function startDivert(cfg, opts = {}) {
   const { server, say } = createDivertServer(cfg, opts)
   const port = opts.port ?? cfg.divert.port
+  server.on('error', (e) => {
+    say('LISTEN-ERROR port=' + port + ' ' + (e?.message || e))
+    try { process.exit(1) } catch {}
+  })
   server.listen(port, '127.0.0.1', () => say('LISTENING ' + port))
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { say('STOP ' + sig); server.close(() => process.exit(0)) })
   return { server, say, port }

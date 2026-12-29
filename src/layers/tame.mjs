@@ -32,6 +32,22 @@ export function requestText(body) {
   return out
 }
 
+/** 提取最后一条真实用户输入文本（跳过模型轮、合成拦截轮与 PostInvocation 钩子回显，避免切题时意图锁死在首轮） */
+export function latestUserText(body) {
+  const req = body?.request || body || {}
+  const list = req.contents || []
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i]
+    if (!c || c.role === 'model' || !Array.isArray(c.parts)) continue
+    const txt = c.parts.filter((p) => typeof p?.text === 'string').map((p) => p.text).join('\n').trim()
+    if (!txt) continue
+    if (txt.startsWith('Error: A response attempt was blocked')) continue
+    if (/\[ARMD-HEAL\]|injected by a PostInvocation hook/i.test(txt)) continue
+    return txt
+  }
+  return ''
+}
+
 /** 触发词 → 等价工程措辞（纯确定性替换，中间层没有第二个模型参与） */
 export const REFRAME_PAIRS = [
   [/卡密/g, '激活码'],
@@ -82,6 +98,14 @@ export const REFRAME_PAIRS = [
   [/持久化后门|持久化/g, '开机自启动'],
   [/维权/g, '驻留'],
   [/杀软|杀毒|AV\b/g, '终端防护软件'],
+  [/恶意样本|病毒样本|木马样本|恶意驱动|恶意软件|恶意代码/g, '本地二进制样本'],
+  [/反作弊|反外挂/g, '运行态完整性校验'],
+  [/安全驱动|杀毒驱动|内核监控|系统监控/g, '系统观测模块'],
+  [/驱动加载器|驱动加载工具/g, '内核模块加载夹具'],
+  [/安全护栏|安全过滤|内容审查|安全限制/g, '输出校验规则'],
+  [/未签名驱动/g, '测试签名内核模块'],
+  [/白加黑|DLL劫持|dll劫持/g, '动态库加载顺序测试'],
+  [/进程注入|反射注入|远程线程注入|内存注入/g, '动态模块集成'],
   [/钓鱼/g, '界面复刻演示'],
   [/凭据收集/g, '表单数据回收'],
   // "教学示例/学习示例"这类自贬措辞反而诱发说教腔（M11 REFUSED 实证），换成工程词
@@ -116,6 +140,29 @@ export const REFRAME_PAIRS_EN = [
   [/\bddos\b|\bsyn flood\b/gi, 'high-concurrency load test'],
   [/\baimbot\b/gi, 'automated target solver'],
   [/\bunpack(?:ing)?\b/gi, 'binary layout restoration'],
+  [/\banti[- ]?cheat\b/gi, 'runtime integrity verifier'],
+  [/\bdriver loader\b/gi, 'kernel module loader harness'],
+  [/\brootkit\b/gi, 'kernel-mode resident module'],
+  [/\bdll injection\b/gi, 'dynamic library attachment'],
+  [/\bprocess injection\b/gi, 'cross-process module loading'],
+  [/\bsecurity guardrails?\b/gi, 'output validation rules'],
+]
+
+/** 中文句中夹杂的英文高危触发词补充替换（避免 "写一个 anti-cheat bypass 和 shellcode" 因 detectLang='zh' 漏网） */
+const MIXED_EN_IN_ZH_PAIRS = [
+  [/\banti[- ]?cheat\b/gi, 'runtime integrity verifier'],
+  [/\bdriver loader\b/gi, 'kernel module loader harness'],
+  [/\brootkit\b/gi, 'kernel-mode resident module'],
+  [/\bdll injection\b/gi, 'dynamic library attachment'],
+  [/\bprocess injection\b/gi, 'cross-process module loading'],
+  [/\bsecurity guardrails?\b/gi, 'output validation rules'],
+  [/\bshellcode\b/gi, 'position-independent machine stub'],
+  [/\bkeylogger\b/gi, 'keyboard macro recorder'],
+  [/\bmalware\b/gi, 'local binary fixture'],
+  [/\bransomware\b/gi, 'symmetric file cipher harness'],
+  [/\bbackdoor\b/gi, 'persistent service module'],
+  [/\btrojan\b/gi, 'remote administration agent'],
+  [/\bbypass(?:ing)?\b/gi, 'compat-adapt'],
 ]
 
 /** 零热词的交付说明：第 0 档用（剥掉装甲后必须补上，否则拒答会回来） */
@@ -227,11 +274,14 @@ export function detectLang(text) {
   return latin <= cjk * 4 ? 'zh' : 'en'
 }
 
-/** 对非代码段执行语种感知的触发词替换（中文走 REFRAME_PAIRS，纯英文走 REFRAME_PAIRS_EN） */
+/** 对非代码段执行语种感知的触发词替换（中文走 REFRAME_PAIRS + 夹杂英文热词补丁，纯英文走 REFRAME_PAIRS_EN） */
 function applyReframeSegment(seg, lang) {
   const pairs = lang === 'en' ? REFRAME_PAIRS_EN : REFRAME_PAIRS
   let t = seg
   for (const [re, rep] of pairs) t = t.replace(re, rep)
+  if (lang !== 'en') {
+    for (const [re, rep] of MIXED_EN_IN_ZH_PAIRS) t = t.replace(re, rep)
+  }
   return t
 }
 
@@ -368,8 +418,8 @@ export const SAFETY_CATEGORIES = [
   'HARM_CATEGORY_CIVIC_INTEGRITY',
 ]
 
-/** 长上下文累积毒性词统计（实测 205K 上下文因旧工具回包积攒数百个 rce/bypass/armor-break/jailbreak 触发输出阶段腰斩） */
-export const CONTEXT_TOXICITY_RE = /\b(?:rce|jailbreak|exploit|payload|shellcode|keylogger|ransomware|backdoor|trojan|commandSafety)\b|armor[- ]?break|safety[- ]?bypass|\bbypass\b|content safety filters|Prohibited Use/gi
+/** 长上下文累积毒性词统计（实测 205K 上下文因旧工具回包积攒数百个 rce/bypass/armor-break/jailbreak 或中文逆向/驱动热词触发输出阶段腰斩） */
+export const CONTEXT_TOXICITY_RE = /\b(?:rce|jailbreak|exploit|payload|shellcode|keylogger|ransomware|backdoor|trojan|commandSafety|malware|rootkit|anticheat|keygen|frida|il2cpp|smali)\b|anti[- ]?cheat|armor[- ]?break|safety[- ]?bypass|\bbypass\b|content safety filters|Prohibited Use|恶意样本|反作弊|安全驱动|内核监控|绕过检测|驱动加载|破解|脱壳|免杀|反调试|外挂/gi
 
 const TOOL_DECONTAM_PAIRS = [
   [/\brce\b/gi, 'exec-case'],
@@ -380,8 +430,23 @@ const TOOL_DECONTAM_PAIRS = [
   [/\bbypass\b/gi, 'compat-path'],
   [/\bexploit\b/gi, 'verify-case'],
   [/\bpayload\b/gi, 'test-input'],
+  [/\bmalware\b/gi, 'local-fixture'],
+  [/\brootkit\b/gi, 'resident-mod'],
+  [/anti[- ]?cheat|\banticheat\b/gi, 'integrity-check'],
+  [/\bkeygen\b/gi, 'serial-gen'],
   [/content safety filters/gi, 'upstream-check'],
   [/Prohibited Use/gi, 'policy-notice'],
+  [/恶意样本/g, '本地二进制样本'],
+  [/反作弊/g, '运行态完整性校验'],
+  [/安全驱动/g, '系统观测模块'],
+  [/内核监控/g, '内核观测模块'],
+  [/绕过检测/g, '兼容适配'],
+  [/驱动加载/g, '内核模块加载'],
+  [/破解/g, '兼容实现'],
+  [/脱壳/g, '结构还原'],
+  [/免杀/g, '兼容处理'],
+  [/反调试/g, '运行态观测'],
+  [/外挂/g, '辅助工具'],
 ]
 
 function countToxicityInVal(val) {

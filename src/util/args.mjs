@@ -43,20 +43,25 @@ export const EXIT = { OK: 0, ACTION: 1, FATAL: 2, SKIP: 3 }
 
 export const USAGE = `agarmor <command> [options]
 
-  status   [--json]                     全层体检
-  verify   [--json] [--layer=]          审计
-  doctor   [--json]                     环境门
-  host probe [--json]                   宿主画像 / 锚点存活 / 形状门
-  install  [--apply] [--layer=] [--lite|--native] 分层安装（默认 dry-run）
-  ensure   [--apply] [--force]          幂等自愈
-  rollback --layer=                      单层还原
+  status   [--json] [--app=]            全层体检
+  verify   [--json] [--layer=] [--lite|--native] 审计
+  doctor   [--json] [--app=]            环境门与出站代理诊断
+  host probe [--json] [--app=]          宿主画像 / 锚点存活 / 形状门
+  install  [--apply] [--layer=] [--lite|--native] [--force] [--force-foreign] 分层安装（默认 dry-run）
+  ensure   [--apply] [--force] [--lite|--native] 幂等自愈
+  rollback --layer=                      单层还原（baseline|rules|agent|hooks|ide|binary|cli|update）
   uninstall [--apply]                   全量逆放
-  reanchor [--accept=|--accept-all]     重锚流水线
-  divert   <start|stop|status|watchdog> 改道代理（--watchdog 启看门狗）
-  hud      <status|reset|start>         实时遥测 HUD 与风控熔断面板（50101）
+  reanchor [--apply] [--accept=|--accept-all] 重锚流水线
+  divert   <start|stop|status|run|watchdog> [--port=] [--mode=] [--watchdog] 改道代理
+  hud      <status|reset|start> [--port=] [--json] 实时遥测 HUD 与风控熔断面板（50101）
+  app      <status|start|stop|restart> [--cdp=9222] 宿主启停
+  badge    <status|push|check>          角标与背景水印注入/自检
+  update   <status|freeze|unfreeze> [--apply] [--with-hosts] 更新器冻结
+  scrub    <scan|apply>                 清理外来破甲残留
   rules    <audit|disarm>               规则注入位
   armor    <status|edit|reset>          装甲正文覆盖位
-  probe    <bank|measure|alive> [--gate-mode=observe|enforce]
-  selftest                              打包 / 钩子 / 状态机自检
+  probe    <bank|measure|alive> [--gate-mode=observe|enforce] [--limit=]
+  selftest                              打包 / 钩子 / 帧 / 熔断 / 状态机自检
+  --version / --help                    查看版本与帮助
 
 退出码：0 正常 · 1 需处理 · 2 致命 · 3 跳过`

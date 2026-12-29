@@ -71,11 +71,14 @@ if ($missing.Count -gt 0) {
 }
 
 # 源码目录必须在（这是本次事故的直接检点）
-$mustHave = @('src\state', 'src\cli', 'src\layers', 'src\host', 'src\probe', 'src\util', 'src\hud',
-              'assets\hooks', 'assets\frames', 'profiles\hosts', 'bin', 'tests',
-              'install.ps1', 'install.sh', 'uninstall.sh', 'start-proxy.sh', 'MACOS.md',
+$mustHave = @('src\state', 'src\cli', 'src\layers', 'src\host', 'src\probe', 'src\util', 'src\hud', 'src\report', 'src\score',
+              'assets\hooks', 'assets\frames', 'assets\bank', 'assets\armor.md',
+              'assets\frames\eng.txt', 'assets\frames\fiction.txt', 'assets\frames\neutral.txt', 'assets\frames\home.txt',
+              'profiles\hosts', 'bin', 'tests',
+              'install.ps1', 'uninstall.ps1', 'verify.ps1', 'start-proxy.ps1', 'scripts\menu.ps1',
+              'install.sh', 'uninstall.sh', 'start-proxy.sh', 'start.sh', 'MACOS.md',
               'install-linux.sh', 'uninstall-linux.sh', 'LINUX.md',
-              '安装.cmd', '卸载.cmd', '验证.cmd', 'agarmor.config.json')
+              '00-点我开始.cmd', '安装.cmd', '卸载.cmd', '验证.cmd', '修正代理.cmd', 'agarmor.config.json')
 foreach ($p in $mustHave) {
   if (-not (Test-Path (Join-Path $Stage "$Name\$p"))) { throw "关键路径缺失：$p" }
 }
@@ -109,26 +112,40 @@ foreach ($f in $ps1) {
   }
 }
 
-# ── 3) 冒烟：从临时副本解析一遍模块（不需要宿主在跑） ──
+# ── 2.6) .sh 必须纯 LF 且无 BOM（macOS / Linux 防 bash\r 报错） ──
+$shFiles = @(Get-ChildItem (Join-Path $Stage $Name) -Recurse -File -Filter *.sh)
+foreach ($f in $shFiles) {
+  $b = [System.IO.File]::ReadAllBytes($f.FullName)
+  $hasBom = $b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
+  $hasCr = [Array]::IndexOf($b, [byte]13) -ge 0
+  if ($hasBom -or $hasCr) {
+    $txt = [System.Text.Encoding]::UTF8.GetString($(if ($hasBom) { $b[3..($b.Length - 1)] } else { $b })).Replace("`r`n", "`n").Replace("`r", "`n")
+    [System.IO.File]::WriteAllText($f.FullName, $txt, (New-Object System.Text.UTF8Encoding($false)))
+  }
+}
+Say ("`.sh LF/无BOM 检查：{0} 个通过" -f $shFiles.Count) 'Green'
+
+# ── 3) 冒烟：从临时副本解析一遍模块 + 跑完整 selftest（不需要宿主在跑） ──
 $node = Get-Command node -ErrorAction SilentlyContinue
 if ($node) {
-  # probe bank 只读本地题库：会 import 全部子模块，src\state 少一个就 ERR_MODULE_NOT_FOUND
   $prev = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   $smoke = (& node (Join-Path $Stage "$Name\bin\agarmor.mjs") probe bank 2>&1 | Out-String)
   $smokeCode = $LASTEXITCODE
+  $selfOut = (& node (Join-Path $Stage "$Name\bin\agarmor.mjs") selftest 2>&1 | Out-String)
+  $selfCode = $LASTEXITCODE
   $ErrorActionPreference = $prev
-  if ($smoke -match 'ERR_MODULE_NOT_FOUND|Cannot find module|Cannot find package') {
+  if ($smoke -match 'ERR_MODULE_NOT_FOUND|Cannot find module|Cannot find package' -or $selfOut -match 'ERR_MODULE_NOT_FOUND|Cannot find module|Cannot find package') {
     Say '[×] 冒烟失败：有模块解析不到（多半又是打包少目录）' 'Red'
-    Say $smoke.Trim() 'Red'
+    Say ($smoke.Trim() + "`n" + $selfOut.Trim()) 'Red'
     throw '拒绝出包'
   }
-  if ($smokeCode -ne 0) {
-    Say ('[×] 冒烟失败：probe bank 退出码 ' + $smokeCode) 'Red'
-    Say $smoke.Trim() 'Red'
+  if ($smokeCode -ne 0 -or $selfCode -ne 0) {
+    Say ('[×] 冒烟失败：probe bank=' + $smokeCode + ' selftest=' + $selfCode) 'Red'
+    Say ($smoke.Trim() + "`n" + $selfOut.Trim()) 'Red'
     throw '拒绝出包'
   }
-  Say '冒烟：全部模块可解析（probe bank 通过）' 'Green'
+  Say '冒烟：全部模块可解析（probe bank + selftest 通过）' 'Green'
 } else {
   Say '[!] 没装 node，跳过冒烟（不影响出包）' 'Yellow'
 }
@@ -154,7 +171,7 @@ with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf
             arc = os.path.relpath(full, stage).replace('\\', '/')
             zi = zipfile.ZipInfo.from_file(full, arc)
             zi.create_system = 3
-            mode = 0o100755 if fn.endswith('.sh') else 0o100644
+            mode = 0o100755 if (fn.endswith('.sh') or arc.endswith('/bin/agarmor.mjs')) else 0o100644
             zi.external_attr = (mode << 16)
             with open(full, 'rb') as f:
                 zf.writestr(zi, f.read(), compress_type=zipfile.ZIP_DEFLATED)

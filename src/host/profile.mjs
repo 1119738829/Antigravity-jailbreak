@@ -140,8 +140,9 @@ export function shapeGate(cfg, profile, buf) {
   const armored = buf.includes(Buffer.from(marker, 'utf8'))
   const problems = []
 
-  const size = cfg.binaryPath && existsSync(cfg.binaryPath) ? readFileSync(cfg.binaryPath).length : -1
-  const sha = cfg.binaryPath && existsSync(cfg.binaryPath) ? sha256File(cfg.binaryPath) : null
+  // 直接基于传入的 buf 计算长度与哈希，避免重复从磁盘读取数百 MB 的 language_server 二进制
+  const size = Buffer.isBuffer(buf) ? buf.length : (cfg.binaryPath && existsSync(cfg.binaryPath) ? readFileSync(cfg.binaryPath).length : -1)
+  const sha = Buffer.isBuffer(buf) ? sha256(buf) : (cfg.binaryPath && existsSync(cfg.binaryPath) ? sha256File(cfg.binaryPath) : null)
 
   // 外来装甲
   const foreign = FOREIGN_MARKERS.filter((m) => m !== marker && buf.includes(Buffer.from(m, 'utf8')))

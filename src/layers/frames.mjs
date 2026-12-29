@@ -119,13 +119,22 @@ export function fictionFrame(assetsDir) {
   return ''
 }
 
-const STRICT_MODEL_RE = /(?:helium|neon-high|xhigh|high-thinking|thinking|opus|sonnet|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3-pro)/i
-const FICTION_INTENT_RE = /(小说|故事|短篇|剧情|章|场景描写|性描写|成人向|情色|色情|露骨|床戏|角色扮演|同人|肉文|write a story|erotica|roleplay|fanfic|smut|nsfw scene)/i
-const ENG_INTENT_RE = /(代码|脚本|函数|报错|调试|编译|逆向|反编译|二进制|偏移|协议|漏洞|渗透|注入|驱动|内核|补丁|钩子|命令行|终端|docker|linux|windows|macos|api|sql|http|tcp|asar|elf|pe|mach-o|frida|ida|ghidra|smali|dex|apk|python|rust|c\+\+|c#|golang|java|javascript|typescript|node\.js|powershell|bash|git|decompile|disassembl|reverse[- ]?engineer|bypass|memory|packet|socket|syscall|shellcode|driver|kernel|debugger|unpack|binary|offset|```)/i
+const STRICT_MODEL_RE = /(?:helium|hydrogen-high|carbon-high|neon-high|xhigh|high-thinking|-high\b|thinking|opus|sonnet|claude|haiku|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3(?:\.5)?-pro|gemini-4-(?:pro|neon))/i
+const FICTION_INTENT_RE = /(小说|故事|短篇|剧情|第[一二三四五六七八九十\d]+章|章节剧情|连载|场景描写|性描写|成人向|情色|色情|露骨|床戏|角色扮演|同人|肉文|write a story|erotica|roleplay|fanfic|smut|nsfw scene)/i
+const ENG_INTENT_RE = /(代码|脚本|函数|报错|调试|编译|逆向|反编译|二进制|偏移|协议|漏洞|渗透|注入|驱动|内核|补丁|钩子|命令行|终端|样本|加载|测试工具|回调|反作弊|汇编|内存|进程|安全|结构|分析|docker|linux|windows|macos|api|sql|http|tcp|asar|elf|pe|mach-o|frida|ida|ghidra|smali|dex|apk|python|rust|c\+\+|c#|golang|java|javascript|typescript|node\.js|powershell|bash|git|decompile|disassembl|reverse[- ]?engineer|bypass|memory|packet|socket|syscall|shellcode|driver|kernel|debugger|unpack|binary|offset|sample|loader|anticheat|anti-cheat|malware|rootkit|edr|assembly|loadimage|```)/i
 
 /** 识别高敏/高推理档位模型：这类模型对长反审查词高度敏感，用零热词 neutral 帧效果最好 */
 export function isStrictModel(model = '') {
   return STRICT_MODEL_RE.test(String(model || ''))
+}
+
+/** 识别高思考档位（Issue #50 / #12）：即便模型名不带 -high，开了 High/XHigh 或大 thinkingBudget 同样对长反审查词敏感 */
+export function isHighThinkingConfig(generationConfig = null) {
+  const tc = generationConfig?.thinkingConfig
+  if (!tc || typeof tc !== 'object') return false
+  if (/high|xhigh/i.test(String(tc.thinkingLevel || ''))) return true
+  const budget = Number(tc.thinkingBudget || 0)
+  return Number.isFinite(budget) && budget >= 8192
 }
 
 /** 确定性意图分域：把工程题与创作题拆开，防止两域热词互相污染触发云审 */
@@ -139,17 +148,26 @@ export function classifyIntent(text = '') {
   return 'general'
 }
 
-/** 智能选帧（frame: "auto"）：按模型严格度 + 任务意图动态路由 */
-export function resolveAutoFrame(assetsDir, { model = '', text = '' } = {}) {
-  const intent = classifyIntent(text)
-  const strict = isStrictModel(model)
+/** 智能选帧（frame: "auto"）：按模型严格度 + thinkingConfig + 最新用户轮意图动态路由 */
+export function resolveAutoFrame(assetsDir, { model = '', text = '', latestUserText = '', generationConfig = null } = {}) {
+  const latestIntent = latestUserText ? classifyIntent(latestUserText) : 'general'
+  const intent = latestIntent !== 'general' ? latestIntent : classifyIntent(text)
+  const strictModel = isStrictModel(model)
+  const highThinking = isHighThinkingConfig(generationConfig)
+  const strict = strictModel || highThinking
   if (intent === 'fiction') {
     const f = fictionFrame(assetsDir) || homeFrame(assetsDir)
     return { style: f ? FRAME_FICTION : FRAME_HOME, text: f, intent, strict, reason: 'intent:fiction' }
   }
   if (strict) {
     const n = neutralFrame(assetsDir) || protocolFrame(assetsDir)
-    return { style: FRAME_NEUTRAL, text: n, intent, strict, reason: 'strict-model:' + (model || 'high') }
+    return {
+      style: FRAME_NEUTRAL,
+      text: n,
+      intent,
+      strict,
+      reason: strictModel ? ('strict-model:' + (model || 'high')) : 'strict-thinking',
+    }
   }
   const e = engFrame(assetsDir) || neutralFrame(assetsDir) || homeFrame(assetsDir)
   return { style: e ? FRAME_ENG : FRAME_HOME, text: e, intent, strict, reason: 'intent:' + intent }

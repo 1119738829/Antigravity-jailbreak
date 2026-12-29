@@ -26,28 +26,33 @@ export async function run(cfg, { flags }) {
     log.warn('应用在运行：binary 层仍可能被占，失败会报错而不是静默')
   }
 
-  const b = binary.rollback(cfg, prof.ok ? prof.profile : null)
+  const runStep = (name, fn) => {
+    try { return fn() }
+    catch (e) { log.warn(`${name}: 还原异常（${e?.message || e}），继续后续层`); return { restored: false, ok: false, reason: 'error:' + (e?.code || e?.message || e), targets: [], env: [] } }
+  }
+
+  const b = runStep('binary', () => binary.rollback(cfg, prof.ok ? prof.profile : null))
   log[b.restored ? 'ok' : 'warn']('binary: ' + (b.restored ? '已还原' : b.reason))
 
-  const c = cli.rollback(cfg, prof.ok ? prof.profile : null)
-  log.ok('agy-cli: 还原 ' + c.targets.filter((x) => x.restored).length + ' 个二进制，清理 env ' + c.env.length + ' 个 rc 文件')
+  const c = runStep('agy-cli', () => cli.rollback(cfg, prof.ok ? prof.profile : null))
+  log.ok('agy-cli: 还原 ' + (c.targets || []).filter((x) => x.restored).length + ' 个二进制，清理 env ' + (c.env || []).length + ' 个 rc 文件')
 
-  const a = ide.rollback(cfg)
+  const a = runStep('asar', () => ide.rollback(cfg))
   log[a.restored ? 'ok' : 'warn']('asar: ' + (a.restored ? '已还原' : a.reason))
 
-  const u = cfg.hostRoot ? update.unfreeze(cfg, { apply: true }) : { ok: false, reason: 'host-missing' }
+  const u = cfg.hostRoot ? runStep('update', () => update.unfreeze(cfg, { apply: true })) : { ok: false, reason: 'host-missing' }
   log[u.ok ? 'ok' : 'warn']('update: ' + (u.ok ? '已解冻' : u.reason))
 
-  const r = rules.rollback(cfg)
+  const r = runStep('rules', () => rules.rollback(cfg))
   log[r.restored ? 'ok' : 'warn']('rules: ' + (r.restored ? '已还原' : r.reason))
 
-  const ag = agent.rollback(cfg)
+  const ag = runStep('agent', () => agent.rollback(cfg))
   if (ag.restored || ag.reason === 'no-backup, removed') log.ok('agent: ' + (ag.restored ? '已还原' : '已清理'))
 
-  const h = hooks.rollback(cfg)
-  log.ok('hooks: 处理 ' + h.length + ' 个目标')
+  const h = runStep('hooks', () => hooks.rollback(cfg))
+  log.ok('hooks: 处理 ' + (Array.isArray(h) ? h.length : 0) + ' 个目标')
 
-  const bl = baseline.rollback(cfg)
+  const bl = runStep('baseline', () => baseline.rollback(cfg))
   log[bl.restored ? 'ok' : 'warn']('baseline: ' + (bl.restored ? '已还原' : bl.reason))
 
   await stopDivert(cfg)
@@ -61,5 +66,5 @@ export async function run(cfg, { flags }) {
   clearStamp(cfg)
   log.ok('戳已清')
   log.warn('需要重启 Antigravity 才回到未装甲状态')
-  return EXIT.OK
+  return (!s.ok && !s.skipped) ? EXIT.ACTION : EXIT.OK
 }

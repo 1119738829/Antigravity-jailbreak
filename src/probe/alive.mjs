@@ -42,15 +42,13 @@ export function parseLinuxListening(out, port) {
 export function processRunning(name) {
   if (IS_MAC || IS_LINUX) {
     const short = shortName(name)
-    try {
-      const out = execFileSync('pgrep', ['-x', short], { encoding: 'utf8', timeout: 10000 }).trim()
-      if (out) return { running: true, raw: out.split(/\s+/)[0] || '' }
-    } catch {}
-    if (IS_LINUX) {
+    const names = IS_LINUX && short.toLowerCase() !== short ? [short, short.toLowerCase()] : [short]
+    // 严格按精确进程名（-x）匹配，绝不用 -f 扫完整命令行（避免命中仓库目录名 Antigravity-jailbreak 自判运行中）
+    for (const n of names) {
       try {
-        const out = execFileSync('pgrep', ['-fi', short], { encoding: 'utf8', timeout: 10000 }).trim()
-        return { running: Boolean(out), raw: out.split(/\s+/)[0] || '' }
-      } catch (e) { return { running: false, error: e.message } }
+        const out = execFileSync('pgrep', ['-x', n], { encoding: 'utf8', timeout: 10000 }).trim()
+        if (out) return { running: true, raw: out.split(/\s+/)[0] || '' }
+      } catch {}
     }
     return { running: false, raw: '' }
   }

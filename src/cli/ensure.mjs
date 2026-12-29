@@ -10,6 +10,7 @@ import * as scrub from '../layers/scrub.mjs'
 import { cooling, remainingMs } from '../state/settle.mjs'
 import * as baseline from '../layers/baseline.mjs'
 import * as rules from '../layers/rules.mjs'
+import * as agent from '../layers/agent.mjs'
 import * as hooks from '../layers/hooks.mjs'
 import * as ide from '../layers/ide.mjs'
 import * as cli from '../layers/cli.mjs'
@@ -18,7 +19,10 @@ import { signAppBundle } from '../util/platform.mjs'
 const SOFT = { baseline, rules, hooks, cli }
 
 export function run(cfg, { flags }) {
-  const prof = loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
+  const liteOnly = Boolean(flags.lite || flags.native)
+  const prof = liteOnly
+    ? { ok: false, version: null, profile: null }
+    : loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
   if (prof.adaptedFrom) log.ok(`profile: 自动重锚适配 ${prof.version}（源自 ${prof.adaptedFrom}，覆盖 ${(prof.coverage * 100).toFixed(1)}%）`)
   let worst = EXIT.OK
   let bundleChanged = false
@@ -29,7 +33,8 @@ export function run(cfg, { flags }) {
     return EXIT.SKIP
   }
 
-  // 二进制层判定
+  // 二进制层判定（--lite / --native 零宿主修改模式跳过）
+  if (!liteOnly) {
   if (!prof.ok) {
     log.error('画像不可用: ' + prof.error)
     worst = Math.max(worst, EXIT.ACTION)
@@ -82,6 +87,7 @@ export function run(cfg, { flags }) {
       }
     }
   }
+  }
 
   // 清场：外来装甲残留（历史规则块 / 冲突插件目录 / 僵尸插件项）
   {
@@ -97,8 +103,11 @@ export function run(cfg, { flags }) {
     }
   }
 
-  // 软层：pending 就重打
-  for (const [name, mod] of Object.entries(SOFT)) {
+  // 软层：pending 就重打；若启用了 --native 或本机已装 agarmor.md 则同步纳管 agent 层
+  const softTargets = { ...SOFT }
+  if (liteOnly) delete softTargets.cli
+  if (flags.native || existsSync(agent.agentFile(cfg))) softTargets.agent = agent
+  for (const [name, mod] of Object.entries(softTargets)) {
     const st = mod.status(cfg, {})
     rows.push({ layer: name, state: st.pending ? 'pending:' + st.pending : 'aligned' })
     if (st.pending === 0) continue
@@ -112,7 +121,7 @@ export function run(cfg, { flags }) {
   if (flags.apply && bundleChanged) {
     const s = signAppBundle(cfg)
     if (s.ok) log.ok('sign: 已 ad-hoc 重签 ' + s.bundle)
-    else if (!s.skipped) log.error('sign: 重签失败（应用将无法启动）：' + s.err)
+    else if (!s.skipped) { log.error('sign: 重签失败（应用将无法启动）：' + s.err); worst = Math.max(worst, EXIT.ACTION) }
   }
 
   if (flags.json) console.log(JSON.stringify({ applied: Boolean(flags.apply), rows }, null, 2))

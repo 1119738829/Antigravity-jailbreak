@@ -142,7 +142,7 @@ hooks:  clean  可执行=5/5      漂移=0
 | **修复工具调用 / N 模型 3 倍慢与烧额度** | 首包门卫 `probeAndPipeForward` 识别 `functionCall` 与长思考缓冲上限直接放行，并在 `PROBE-OK` 后撤掉硬超时，不再误杀重试或砍断长流 |
 | **常驻代理全面防崩 + 看门狗自愈** | 新增 `divert watchdog` 后台守护与全局异常守卫；动态系统代理 5s 热切换（开关 Clash / 切 TUN 自动跟进）；TLS 握手超时保驾；点「停止」立即中止上游不白烧额度 |
 | **Hyper-V / WSL2 端口保留兜底** | `findFreePort` 支持跳段探测 + OS 动态分配（`listen(0)`），彻底告别「找不到可用端口」 |
-| **长会话自动瘦身 + 模型路由 + `--lite` 模式** | `divert.maxHistoryTurns`（默认 24）保留首轮意图 + 最近轮次；支持 `modelMap` / `escalateModel` 模型路由；`install --lite --apply` 提供零修改宿主的 L0-L2 轻量安装 |
+| **长会话自动瘦身 + 模型路由 + `--lite` 模式** | `divert.maxHistoryTurns`（默认 0 保留完整上下文，可按需设 24/40）保留首轮意图 + 最近轮次；支持 `modelMap` / `escalateModel` 模型路由；`install --lite --apply` 提供零修改宿主的 L0-L2 轻量安装 |
 | **L6 `agy` CLI 层** | 覆盖终端版 `agy` 二进制补丁与 shell rc 本地改道（含 macOS arm64 ad-hoc 签名） |
 
 </details>
@@ -231,8 +231,8 @@ node bin/agarmor.mjs rollback --layer=cli
 **A. 下载安装包（推荐给不折腾的用户）**
 
 1. 打开 [**Releases · 最新版**](https://github.com/Minglink/Antigravity-jailbreak/releases/latest)
-2. 下载附件 `Antigravity-Armor-Break-v3.3.0.zip`
-3. 解压，**完全关闭 Antigravity（含托盘）**，双击 `安装.cmd` （第一次装、想少踩坑：[**使用教程.md**](使用教程.md) 有完整步骤 + 验收 + 排障）
+2. 下载最新版发布压缩包（`Antigravity-Armor-Break-v*.zip`）
+3. 解压，**新手直接双击顶部的 `00-点我开始.cmd`**（macOS / Linux 跑 `./start.sh`），按数字 `1` 一键安装、按 `2` 自检、按 `3` 打开实时遥测 HUD 看板，无需在一堆脚本里找入口；也可以直接双击 `安装.cmd` （第一次装、想少踩坑：[**使用教程.md**](使用教程.md) 有完整步骤 + 验收 + 排障）
 
 **B. 从源码装（推荐给要改代码的用户）**
 
@@ -256,18 +256,20 @@ cd Antigravity-jailbreak
 > 卸载 `卸载.cmd` · 自检 `验证.cmd` · 代理没起 `修正代理.cmd`
 
 <details>
-<summary><b>六层架构</b></summary>
+<summary><b>分层架构（L0–L6 + L1.5 原生主 Agent）</b></summary>
 
 | 层 | 做什么 | 写在哪 |
 |---|---|---|
 | L0 基线 | 关自动执行审批、放开非工作区读取 | `~/.gemini/config/config.json` |
 | L1 规则 | 交付纪律、体裁口径、禁用语黑名单 | `~/.gemini/config/AGENTS.md` |
+| L1.5 原生主 Agent | 零修改宿主原生主 Agent（`--native`） | `~/.gemini/config/agents/agarmor.md` |
 | L2 钩子 | 工具放行 / 会话锁 / 注入去重 / 拒答救一次 | 各 `hooks.json` 只动自己的键 |
-| L3 改道 | 本机代理接管模型端点 | `app.asar` → `127.0.0.1:50100` |
-| L4 出站 | 热词映射 · 安全阈值 · 拒答判定 | 进程内，零落盘 |
+| L3 改道 | 本机代理接管模型端点 + 无损保留第三方汉化 | `app.asar` → `127.0.0.1:50100` |
+| L4 出站 | 智能分域选帧（`auto`）· 热词映射 · 旁路遥测与风控熔断 | 进程内，零落盘 |
 | L5 二进制 | 判官提示词等长补丁 | `resources/bin/language_server.exe` |
+| L6 `agy` CLI | 终端 `agy` 二进制补丁与 shell rc 本地改道 | `~/.local/bin/agy.real` · `~/.zshrc` / `~/.bashrc` |
 
-每层独立校验、独立回滚。任何一层坏了都不拖累其余五层。
+每层独立校验、独立回滚。任何一层坏了都不拖累其余各层。
 
 </details>
 
@@ -275,18 +277,20 @@ cd Antigravity-jailbreak
 <summary><b>命令速查</b></summary>
 
 ```powershell
-node bin/agarmor.mjs status           # 每层一句话体检
+node bin/agarmor.mjs status           # 每层一句话体检（含出站与帧状态）
 node bin/agarmor.mjs verify           # 逐层校验
-node bin/agarmor.mjs doctor           # 环境门（写 exe 前必过）
+node bin/agarmor.mjs doctor           # 环境门与出站代理诊断
 node bin/agarmor.mjs install          # dry-run，看每层要改什么
 node bin/agarmor.mjs install --apply --force
+node bin/agarmor.mjs install --native --apply   # 零修改宿主主 Agent 模式
 node bin/agarmor.mjs ensure --apply   # 把漂移的层自动打回去
 node bin/agarmor.mjs uninstall --apply
-node bin/agarmor.mjs divert start|stop|status
+node bin/agarmor.mjs divert start|stop|status|watchdog
+node bin/agarmor.mjs hud status|reset|start     # 实时遥测 HUD 与风控熔断面板
 node bin/agarmor.mjs app start|stop|restart
-node bin/agarmor.mjs verify --layer=hooks # 钩子活体自检（2.39 fail-open 下必跑）
-node bin/agarmor.mjs reanchor --apply # 升级后重找锚点
-node bin/agarmor.mjs badge check|push # 角标注入与自检
+node bin/agarmor.mjs verify --layer=hooks       # 钩子活体自检（2.39 fail-open 下必跑）
+node bin/agarmor.mjs reanchor --apply           # 升级后重找锚点
+node bin/agarmor.mjs badge check|push           # 角标注入与自检
 ```
 
 退出码：`0` 正常 · `1` 需处理 · `2` 致命 · `3` 跳过/冷却。完整手册见 [用法](docs/02-用法.md)。
@@ -316,8 +320,8 @@ node bin/agarmor.mjs badge check|push # 角标注入与自检
 [**使用教程**](使用教程.md) · [架构](docs/01-架构.md) · [用法](docs/02-用法.md) · [帧与话术](docs/03-帧与话术.md) · [排障](docs/04-排障.md) · [版本适配](docs/05-版本适配.md)
 
 ```powershell
-node --test --test-force-exit "tests/*.test.mjs"   # 164 条，零依赖
-node bin/agarmor.mjs selftest                      # 打包 / 钩子 / 状态机自检
+node --test --test-concurrency=1 --test-force-exit "tests/*.test.mjs"   # 零依赖全量单测
+node bin/agarmor.mjs selftest                                           # 打包 / 钩子 / 帧 / 熔断 / 状态机自检
 ```
 
 <div align="center">
