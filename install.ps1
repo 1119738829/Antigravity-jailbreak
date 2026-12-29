@@ -103,6 +103,7 @@ if ($running.Count -gt 0) {
 Write-Host ''
 Write-Host '[*] 开始安装（规则 / 钩子 / 端点改道 / 角标 / 判官补丁 / 冻结更新器）' -ForegroundColor Cyan
 & node $Cli install --apply --force
+& node $Cli scrub apply
 if ($LASTEXITCODE -ne 0) { Fail '安装过程中有层没打上（看上面输出）。' '可以直接重跑本安装，已对齐的层会自动跳过。' }
 
 # 5) 起代理：这里是硬前置——asar 已经指向本机，代理不活就等于掉登录（顺带拉起后台看门狗）

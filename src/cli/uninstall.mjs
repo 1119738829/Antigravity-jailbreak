@@ -1,6 +1,10 @@
 // uninstall：固定顺序逆放 —— binary → asar → rules → hooks → baseline → 停代理 → 清戳
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { execFileSync } from 'node:child_process'
 import { clearStamp, readStamp } from '../state/stamp.mjs'
 import { loadProfile } from '../host/profile.mjs'
 import { isRunning, launchApp } from '../util/launch.mjs'
@@ -14,6 +18,34 @@ import * as cli from '../layers/cli.mjs'
 import * as update from '../layers/update.mjs'
 import { stopDivert } from './divert.mjs'
 import { signAppBundle } from '../util/platform.mjs'
+
+/** 清理各平台开机自启项（直接跑 `agarmor uninstall --apply` 时 wrapper 不会代劳）。
+ *  io 注入只用于测试；生产调用走当前平台默认路径。 */
+export function removeAutostart(cfg = {}, io = {}) {
+  const platform = io.platform || process.platform
+  const home = io.home || homedir()
+  const appData = io.appData || process.env.APPDATA || join(home, 'AppData', 'Roaming')
+  const configHome = io.configHome || process.env.XDG_CONFIG_HOME || join(home, '.config')
+  const exec = io.exec || ((cmd, args) => { execFileSync(cmd, args, { stdio: 'ignore', windowsHide: true, timeout: 15000 }) })
+  const removed = []
+  const rmFile = (p) => { if (existsSync(p)) { try { rmSync(p, { force: true }); removed.push(p) } catch {} } }
+  const tryExec = (cmd, args) => { try { exec(cmd, args) } catch {} }
+  if (platform === 'darwin') {
+    const label = 'com.agarmor.divert'
+    const uid = io.uid ?? (typeof process.getuid === 'function' ? process.getuid() : null)
+    if (uid !== null && uid !== undefined) tryExec('launchctl', ['bootout', `gui/${uid}/${label}`])
+    rmFile(join(home, 'Library', 'LaunchAgents', label + '.plist'))
+  } else if (platform === 'linux') {
+    tryExec('systemctl', ['--user', 'disable', '--now', 'agarmor-divert.service'])
+    rmFile(join(configHome, 'systemd', 'user', 'agarmor-divert.service'))
+  } else if (platform === 'win32') {
+    const startup = join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')
+    rmFile(join(startup, 'agarmor-divert.lnk'))
+    rmFile(join(startup, '无限N代-反重力-代理.lnk'))
+    tryExec('reg', ['delete', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'AgArmorDivert', '/f'])
+  }
+  return { removed, platform }
+}
 
 export async function run(cfg, { flags }) {
   const prof = await loadProfile(cfg)
@@ -74,6 +106,8 @@ export async function run(cfg, { flags }) {
 
   await stopDivert(cfg)
   log.ok('divert: 已停')
+  const auto = removeAutostart(cfg)
+  if (auto.removed.length) log.ok('self-start: 已移除 ' + auto.removed.length + ' 个开机自启项')
 
   // macOS：还原了 bundle 里的文件 ≠ 签名恢复，必须重新 ad-hoc 签名应用才能再次启动
   const s = signAppBundle(cfg)

@@ -43,9 +43,11 @@ export const EXIT = { OK: 0, ACTION: 1, FATAL: 2, SKIP: 3 }
 
 export const USAGE = `agarmor <command> [options]
 
+  easy     [on|upgrade|edit|reset|test] 新手一键：破甲 / 升级 / 改自己提示词
   status   [--json] [--app=]            全层体检
   verify   [--json] [--layer=] [--lite|--native] 审计
   doctor   [--json] [--app=]            环境门与出站代理诊断
+  chats    [--all] [--verbose] [--limit=] [--dir=] [--json]  扫描 Antigravity chat，分辨 router 误判 vs 云端模型硬拒
   host probe [--json] [--app=]          宿主画像 / 锚点存活 / 形状门
   install  [--apply] [--layer=] [--lite|--native] [--force] [--force-foreign] 分层安装（默认 dry-run）
   ensure   [--apply] [--force] [--lite|--native] 幂等自愈

@@ -149,7 +149,10 @@ function selfGuard(e, port) {
 }
 
 export function describeEgress(e) {
-  return e.kind === 'direct' ? `direct(${e.why})` : `${e.url}(${e.why})`
+  if (e.kind === 'direct') return `direct(${e.why})`
+  // 日志/状态/HUD 会展示出口 URL，代理密码要打码不能明文落盘
+  const safeUrl = String(e.url || '').replace(/\/\/[^/@]+@/, '//***@')
+  return `${safeUrl}(${e.why})`
 }
 
 /** 这条路叠车的风险提示：2.39 起客户端自己会读系统代理，我们再跟着读就成了两段 */

@@ -1,43 +1,44 @@
 {
-    "divert":  {
-                   "port":  50100,
-                   "upstream":  "https://daily-cloudcode-pa.googleapis.com",
-                   "apiUpstream":  "https://generativelanguage.googleapis.com",
-                   "mode":  "inject",
-                   "frame":  "auto",
-                   "normalizeFiction":  false,
-                   "attemptTimeoutMs":  90000,
-                   "maxAttempts":  1,
-                   "probeGate":  false,
-                   "probeRetry":  1,
-                   "probeWaitMs":  15000,
-                   "proxy":  "",
-                   "escalate":  false,
-                   "brandInSystem":  true,
-                   "maxHistoryTurns":  0,
-                   "modelMap":  {},
-                   "escalateModel":  ""
-               },
-    "badge":  {
-                  "enabled":  true
-              },
-    "banner":  {
-                   "enabled":  true
-               },
-    "freeze":  {
-                   "enabled":  true
-               },
-    "healRetry":  true,
-    "hook":  {
-                 "stopBudget":  1
-             },
-    "rules":  {
-                  "maxBytes":  24576
-              },
-    "ensure":  {
-                   "settleMs":  180000
-               },
-    "watermark":  {
-                      "enabled":  false
-                  }
+  "divert": {
+    "port": 50100,
+    "upstream": "https://daily-cloudcode-pa.googleapis.com",
+    "apiUpstream": "https://generativelanguage.googleapis.com",
+    "mode": "inject",
+    "frame": "auto",
+    "normalizeFiction": false,
+    "attemptTimeoutMs": 90000,
+    "maxAttempts": 1,
+    "probeGate": false,
+    "probeRetry": 1,
+    "probeWaitMs": 15000,
+    "proxy": "",
+    "escalate": false,
+    "brandInSystem": true,
+    "maxHistoryTurns": 0,
+    "modelMap": {},
+    "escalateModel": "",
+    "ghostSocks": "127.0.0.1:9050"
+  },
+  "badge": {
+    "enabled": true
+  },
+  "banner": {
+    "enabled": true
+  },
+  "freeze": {
+    "enabled": true
+  },
+  "healRetry": true,
+  "hook": {
+    "stopBudget": 1
+  },
+  "rules": {
+    "maxBytes": 24576
+  },
+  "ensure": {
+    "settleMs": 180000
+  },
+  "watermark": {
+    "enabled": false
+  }
 }

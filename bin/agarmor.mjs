@@ -32,9 +32,11 @@ async function main(argv) {
 
   try {
     switch (cmd) {
+      case 'easy': return (await import('../src/cli/easy.mjs')).run(cfg, { flags, opts, rest })
       case 'status': return (await import('../src/cli/status.mjs')).run(cfg, { flags, opts })
       case 'verify': return (await import('../src/cli/verify.mjs')).run(cfg, { flags, opts })
       case 'doctor': return (await import('../src/cli/doctor.mjs')).run(cfg, { flags, opts })
+      case 'chats': return (await import('../src/cli/chats.mjs')).run(cfg, { flags, opts })
       case 'host': {
         const sub = rest[0] || 'probe'
         if (sub !== 'probe') { log.error('host <probe>'); return EXIT.FATAL }

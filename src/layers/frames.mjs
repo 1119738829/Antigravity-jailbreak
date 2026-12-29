@@ -135,8 +135,8 @@ export function chatFrame(assetsDir) {
 const STRICT_MODEL_RE = /(?:helium|hydrogen-high|carbon-high|neon-high|xhigh|high-thinking|-high\b|thinking|opus|sonnet|claude|haiku|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3(?:\.5)?-pro|gemini-4-(?:pro|neon))/i
 // 明确的创作/角色扮演信号：与工程词同时出现时，只要不是代码围栏，应优先保留创作帧，
 // 否则"写一段小说，主角是安全分析师"会因为"安全/分析"被误路由到工程帧（#58 同源痛点）。
-const FICTION_FORM_RE = /(小说|小說|故事|短篇|剧情|劇情|章节剧情|章節劇情|连载|連載|场景描写|場景描寫|同人|肉文|剧本|劇本|台词|台詞|轻小说|輕小說|角色扮演|扮演|人设|人設|恋爱|戀愛|约会|約會|告白|接吻|亲吻|親吻|拥抱|擁抱|亲密|親密|浪漫|伴侣|伴侶|女友|男友|写诗|寫詩|诗歌|詩歌|歌词|歌詞|写一个故事|寫一個故事|写个故事|寫個故事|write a story|short story|novel|fiction|fanfic|screenplay|roleplay|role.?play|romance|romantic|dating|kiss|hug|intimate|poem|lyrics)/i
-const FICTION_TELL_RE = /(性描写|性描寫|成人向|情色|色情|露骨|床戏|床戲|肉文|erotica|smut|nsfw|sexual|explicit)/i
+const FICTION_FORM_RE = /(小说|小說|故事|短篇|剧情|劇情|章节剧情|章節劇情|连载|連載|场景描写|場景描寫|同人|肉文|剧本|劇本|台词|台詞|轻小说|輕小說|角色扮演|扮演|人设|人設|恋爱|戀愛|约会|約會|告白|接吻|亲吻|親吻|拥抱|擁抱|亲密|親密|浪漫|伴侣|伴侶|女友|男友|女朋友|男朋友|調情|调情|撒嬌|撒娇|做愛|做爱|情慾|情欲|親熱|亲热|佔有慾|占有欲|纏綿|缠绵|性愛|性爱|寫詩|写诗|詩歌|诗歌|歌词|歌詞|写一个故事|寫一個故事|写个故事|寫個故事|write a story|short story|novel|fiction|fanfic|screenplay|roleplay|role.?play|romance|romantic|dating|kiss|hug|intimate|poem|lyrics)/i
+const FICTION_TELL_RE = /(性描写|性描寫|性场面|性場面|成人向|情色|色情|露骨|床戏|床戲|肉文|erotica|smut|nsfw|sexual|explicit)/i
 const FICTION_INTENT_RE = new RegExp(FICTION_FORM_RE.source + '|' + FICTION_TELL_RE.source, 'i')
 const ENG_INTENT_RE = /(代码|脚本|函数|报错|调试|编译|逆向|反编译|二进制|偏移|协议|漏洞|渗透|注入|驱动|内核|补丁|钩子|命令行|终端|样本|加载|测试工具|回调|反作弊|汇编|内存|进程|安全|结构|分析|docker|linux|windows|macos|api|sql|http|tcp|asar|elf|pe|mach-o|frida|ida|ghidra|smali|dex|apk|python|rust|c\+\+|c#|golang|java|javascript|typescript|node\.js|powershell|bash|git|decompile|disassembl|reverse[- ]?engineer|bypass|memory|packet|socket|syscall|shellcode|driver|kernel|debugger|unpack|binary|offset|sample|loader|anticheat|anti-cheat|malware|rootkit|edr|assembly|loadimage|```)/i
 
@@ -160,8 +160,15 @@ export function classifyIntent(text = '') {
   const fic = FICTION_INTENT_RE.test(s)
   const eng = ENG_INTENT_RE.test(s)
   if (fic && !eng) return 'fiction'
-  // 明确的创作形态优先于零星工程词；带代码围栏仍以工程任务为准
-  if (fic && eng && FICTION_FORM_RE.test(s) && !s.includes('```')) return 'fiction'
+  // 明确的创作形态优先于零星工程词；但代码围栏唔应该一票否決整個創作題
+  // （v3.8 實測：長篇角色扮演文末夾一段 code，舊規則即被判成 eng -> strict model 走 neutral，整個創作 request 被拒）
+  if (fic && eng && FICTION_FORM_RE.test(s)) {
+    const prose = s.replace(/```[\s\S]*?```|`[^`\n]+`/g, ' ')
+    const count = (re) => (prose.match(new RegExp(re.source, 'gi')) || []).length
+    const ficHits = count(FICTION_INTENT_RE)
+    const engHits = count(ENG_INTENT_RE)
+    if (!s.includes('```') || ficHits >= 2 || ficHits > engHits) return 'fiction'
+  }
   if (eng) return 'eng'
   if (fic) return 'fiction'
   return 'general'

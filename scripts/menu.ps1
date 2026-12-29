@@ -84,18 +84,20 @@ while ($true) {
   Write-Host ('  本地代理 : ' + $proxyText) -ForegroundColor $proxyColor
   Write-Host ('  当前帧   : ' + $s.Frame + '（推荐 auto 自动按模型/题型路由）') -ForegroundColor Cyan
   Write-Host '--------------------------------------------------------' -ForegroundColor DarkGray
-  Write-Host '  [1] 一键安装 / 升级修复（全量 · 新手首选）' -ForegroundColor White
+  Write-Host '  [1] 一键安装 / 修复（全量 · 新装或坏了先按呢个）' -ForegroundColor White
   Write-Host '  [2] 一键自检（状态 / 补丁 / 代理 / Token 遥测 / 角标）' -ForegroundColor White
   Write-Host '  [3] 打开实时遥测 HUD 网页看板（看额度、缓存命中率、盾牌）' -ForegroundColor White
   Write-Host '  [4] 零修改宿主轻量安装（--native，不碰汉化包与 exe/asar）' -ForegroundColor White
   Write-Host '  [5] 修复 / 拉起本地代理（启动 divert + 后台看门狗）' -ForegroundColor White
   Write-Host '  [6] 切换帧模式（auto / eng / fiction / neutral / home）' -ForegroundColor White
   Write-Host '  [7] 一键完全卸载（还原到官方未装甲原样）' -ForegroundColor White
+  Write-Host '  [8] 改自己嘅破甲提示词（打开 armor-override.md，保存关闭即生效）' -ForegroundColor White
+  Write-Host '  [9] 一键升级到最新版（自动 git pull 或下载最新 Release）' -ForegroundColor White
   Write-Host '  [0] 退出' -ForegroundColor DarkGray
   Write-Host '--------------------------------------------------------' -ForegroundColor DarkGray
 
   if ([Console]::IsInputRedirected) { break }
-  $choice = (Read-Host '请输入数字并按回车 [1-7, 0]').Trim()
+  $choice = (Read-Host '请输入数字并按回车 [1-9, 0]').Trim()
   Write-Host ''
 
   switch ($choice) {
@@ -147,11 +149,31 @@ while ($true) {
     '7' {
       & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit 'uninstall.ps1')
     }
+    '8' {
+      Write-Host '[*] 打开你自己嘅破甲提示词，改完保存关闭即自动套用...' -ForegroundColor Cyan
+      & node $Cli armor edit
+      $ov = Join-Path $Kit 'state\armor-override.md'
+      if (Test-Path $ov) {
+        try { Start-Process -FilePath 'notepad.exe' -ArgumentList $ov -Wait } catch {
+          Write-Host ('[!] 打不开记事本：' + $_.Exception.Message) -ForegroundColor Yellow
+          Write-Host ('    请手动打开：' + $ov) -ForegroundColor Yellow
+        }
+      } else {
+        Write-Host '[!] 找不到 state\armor-override.md' -ForegroundColor Red
+      }
+      & node $Cli ensure --apply --lite
+      Write-Host '[√] 已套用；新开 chat 就会用你改嘅版本。' -ForegroundColor Green
+      Pause-Menu
+    }
+    '9' {
+      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit 'scripts\upgrade.ps1') -NoPause
+      Pause-Menu
+    }
     '0' {
       exit 0
     }
     default {
-      Write-Host '[!] 请输入 0 到 7 之间的数字。' -ForegroundColor Yellow
+      Write-Host '[!] 请输入 0 到 9 之间的数字。' -ForegroundColor Yellow
       Start-Sleep -Seconds 1
     }
   }

@@ -61,10 +61,24 @@ test('接管：写入指针且指向单真源', () => {
   assert.ok(t.length < 600, '只放指针，不能放全文')
 })
 
-test('接管：已有 GEMINI.md 会先备份', () => {
+test('接管：已有自编 GEMINI.md 会先备份、原文保留、只追加同步块且可重复升级', () => {
   const cfg = cfgWith()
-  writeFileSync(join(cfg.geminiHome, 'GEMINI.md'), 'OLD CONTENT')
+  const p = join(cfg.geminiHome, 'GEMINI.md')
+  writeFileSync(p, 'OLD CONTENT\nMY SELF EDIT LINE')
   takeoverGeminiMd(cfg, { apply: true })
   const arch = join(cfg.stateDir, 'archive')
   assert.ok(existsSync(arch))
+  const t1 = readFileSync(p, 'utf8')
+  assert.ok(t1.includes('OLD CONTENT'))
+  assert.ok(t1.includes('MY SELF EDIT LINE'))
+  assert.match(t1, /agarmor:prompt-sync:begin/)
+  assert.equal((t1.match(/agarmor:prompt-sync:begin/g) || []).length, 1)
+  // 用户再改块外内容，再次升级同步，原文同新增内容都保留，块仍只有一个
+  writeFileSync(p, t1.replace('MY SELF EDIT LINE', 'MY SELF EDIT LINE\nSECOND EDIT'))
+  takeoverGeminiMd(cfg, { apply: true })
+  const t2 = readFileSync(p, 'utf8')
+  assert.ok(t2.includes('OLD CONTENT'))
+  assert.ok(t2.includes('SECOND EDIT'))
+  assert.equal((t2.match(/agarmor:prompt-sync:begin/g) || []).length, 1)
+  assert.equal((t2.match(/agarmor:prompt-sync:end/g) || []).length, 1)
 })

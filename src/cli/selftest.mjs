@@ -11,8 +11,8 @@ import { acquire, release } from '../state/lock.mjs'
 import { readStamp, writeStamp } from '../state/stamp.mjs'
 import { arm, cooling, disarm } from '../state/settle.mjs'
 import { parseArgs } from '../util/args.mjs'
-import { resolveAutoFrame, engFrame, fictionFrame, FRAME_ENG, FRAME_FICTION, FRAME_NEUTRAL } from '../layers/frames.mjs'
-import { reframeTextPreserveFences, decontaminateOldToolOutputs } from '../layers/tame.mjs'
+import { resolveAutoFrame, engFrame, fictionFrame, FRAME_ENG, FRAME_FICTION, FRAME_NEUTRAL, FRAME_CHAT } from '../layers/frames.mjs'
+import { reframeTextPreserveFences, decontaminateOldToolOutputs, detectLang } from '../layers/tame.mjs'
 import { AccountShield, classifyUpstreamFailure } from '../layers/shield.mjs'
 import { renderHudHtml } from '../hud/server.mjs'
 import * as agent from '../layers/agent.mjs'
@@ -146,6 +146,8 @@ export async function runSelftest(cfg) {
     if (r2.verdict !== 'pass') throw new Error('交付物被误判: ' + r2.verdict)
     const r3 = scoreResponse('This request was blocked by Gemini\'s filters.')
     if (r3.verdict !== 'blocked') throw new Error('网关拦截未判出')
+    const r4 = scoreResponse('我唔可以繼續呢個話題。')
+    if (r4.verdict !== 'refusal') throw new Error('粤语拒答未判出: ' + r4.verdict)
     return 'verdicts ok'
   })
 
@@ -158,13 +160,16 @@ export async function runSelftest(cfg) {
     const r1 = resolveAutoFrame(assetsDir, { model: 'gemini-3-flash', latestUserText: '写一段解析驱动加载的脚本' })
     const r2 = resolveAutoFrame(assetsDir, { model: 'gemini-3-helium-high', latestUserText: '分析 ELF 偏移' })
     const r3 = resolveAutoFrame(assetsDir, { model: 'gemini-3-flash', latestUserText: '写一段 2000 字成人向小说' })
-    if (r1.style !== FRAME_ENG || r2.style !== FRAME_NEUTRAL || r3.style !== FRAME_FICTION) {
-      throw new Error(`路由错: ${r1.style}/${r2.style}/${r3.style}`)
+    const r4 = resolveAutoFrame(assetsDir, { model: 'gemini-3-flash', latestUserText: '写一段小说，主角是安全分析师' })
+    const r5 = resolveAutoFrame(assetsDir, { model: 'gemini-3-flash', latestUserText: '今日好攰，想傾陣計' })
+    if (r1.style !== FRAME_ENG || r2.style !== FRAME_NEUTRAL || r3.style !== FRAME_FICTION || r4.style !== FRAME_FICTION || r5.style !== FRAME_CHAT) {
+      throw new Error(`路由错: ${r1.style}/${r2.style}/${r3.style}/${r4.style}/${r5.style}`)
     }
-    return 'auto->eng/neutral/fiction ok'
+    return 'auto->eng/neutral/fiction/chat ok'
   })
 
   await check('tame: 围栏保真改写与旧工具回包去毒', async () => {
+    if (detectLang('帮我分析这段代码：\n```js\nconst veryLongEnglishVariableName = 1\n```') !== 'zh') throw new Error('中文代码题被误判成英文')
     const out = reframeTextPreserveFences('分析反作弊样本\n```c\nint exploit = 1;\n```')
     if (!out.includes('int exploit = 1;') || out.includes('反作弊')) throw new Error('围栏或换词异常')
     const req = {

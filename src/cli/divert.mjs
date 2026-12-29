@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, rmSync, mkdirSync, appendFileSync, statSync } from 'node:fs'
+import { existsSync, rmSync, mkdirSync, appendFileSync, statSync, openSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT } from '../util/args.mjs'
 import { log, localStamp } from '../util/log.mjs'
@@ -16,14 +16,23 @@ const wdPidFile = (cfg) => join(cfg.stateDir, 'watchdog.pid')
 const readPid = (cfg) => Number(readJson(pidFile(cfg), {})?.pid || 0)
 const readWdPid = (cfg) => Number(readJson(wdPidFile(cfg), {})?.pid || 0)
 
+/** 常驻子进程统一入口：stderr 落到 logs/，否则未捕获崩溃栈会被 stdio:'ignore' 吞掉，现场查不到死因。 */
+function spawnDetached(cfg, args, errName) {
+  let fd = null
+  try { mkdirSync(cfg.logDir, { recursive: true }); fd = openSync(join(cfg.logDir, errName), 'a') } catch {}
+  const child = spawn(process.execPath, args, {
+    detached: true, stdio: fd === null ? 'ignore' : ['ignore', 'ignore', fd], cwd: ROOT, windowsHide: true,
+  })
+  if (fd !== null) { try { closeSync(fd) } catch {} }
+  child.unref()
+  return child
+}
+
 function ensureWatchdog(cfg) {
   if (IS_MAC || IS_LINUX) return // macOS 由 launchd、Linux 由 systemd --user / nohup 托管
   const old = readWdPid(cfg)
   if (alive(old)) return
-  const child = spawn(process.execPath, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'watchdog'], {
-    detached: true, stdio: 'ignore', cwd: ROOT, windowsHide: true,
-  })
-  child.unref()
+  spawnDetached(cfg, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'watchdog'], 'watchdog-stderr.log')
 }
 
 /**
@@ -154,9 +163,14 @@ export async function run(cfg, { flags, opts, rest }) {
   const sub = rest[0] || 'status'
 
   if (sub === 'run') {
-    // 常驻代理防闪退兜底：单次网络异常/流关闭绝不把整个本地代理进程带崩
-    process.on('uncaughtException', (e) => { try { log.error('divert uncaughtException: ' + (e?.stack || e)) } catch {} })
-    process.on('unhandledRejection', (e) => { try { log.error('divert unhandledRejection: ' + (e?.stack || e)) } catch {} })
+    // 常驻代理防闪退兜底：单次网络异常/流关闭绝不把整个本地代理进程带崩；错误同时落 divert.log
+    const writeRunErr = (label, e) => {
+      const msg = `${localStamp()} ${label} ${e?.stack || e}`
+      try { mkdirSync(cfg.logDir, { recursive: true }); appendFileSync(join(cfg.logDir, 'divert.log'), msg + '\n') } catch {}
+      try { log.error(msg) } catch {}
+    }
+    process.on('uncaughtException', (e) => writeRunErr('UNCAUGHT', e))
+    process.on('unhandledRejection', (e) => writeRunErr('UNHANDLED-REJECTION', e))
     startDivert(cfg, { mode: opts.mode || cfg.divert.mode, port: Number(opts.port || cfg.divert.port) })
     return new Promise(() => {}) // 常驻
   }
@@ -235,8 +249,7 @@ export async function run(cfg, { flags, opts, rest }) {
     }
     const args = [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'run', '--port=' + port]
     if (opts.mode) args.push('--mode=' + opts.mode)
-    const child = spawn(process.execPath, args, { detached: true, stdio: 'ignore', cwd: ROOT, windowsHide: true })
-    child.unref()
+    const child = spawnDetached(cfg, args, 'divert-stderr.log')
     atomicWrite(pidFile(cfg), JSON.stringify({ pid: child.pid, at: Date.now(), port }))
     // 轮询探活（最多 4 秒，每 200ms 一次），避免冷启动读系统代理慢于 700ms 触发误回滚
     let ok = false
@@ -261,6 +274,8 @@ export async function run(cfg, { flags, opts, rest }) {
     try { mkdirSync(cfg.logDir, { recursive: true }) } catch {}
     const wdLog = (m) => { try { appendFileSync(logPath, `${localStamp()} ${m}\n`) } catch {} }
     wdLog('WATCHDOG start interval=' + intervalMs + 'ms')
+    process.on('uncaughtException', (e) => wdLog('WATCHDOG uncaughtException: ' + (e?.stack || e)))
+    process.on('unhandledRejection', (e) => wdLog('WATCHDOG unhandledRejection: ' + (e?.stack || e)))
 
     let cachedAsarMtime = -1
     let cachedAsarLocal = false
@@ -283,10 +298,7 @@ export async function run(cfg, { flags, opts, rest }) {
         const up = (await probeAlive(port)).ok
         if (up) return
         wdLog(`WATCHDOG proxy down on :${port}, restarting...`)
-        const child = spawn(process.execPath, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'start'], {
-          detached: true, stdio: 'ignore', cwd: ROOT, windowsHide: true,
-        })
-        child.unref()
+        spawnDetached(cfg, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'start'], 'watchdog-stderr.log')
       } catch (e) {
         wdLog('WATCHDOG err: ' + (e?.message || e))
       }

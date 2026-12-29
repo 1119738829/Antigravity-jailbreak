@@ -100,6 +100,9 @@ export function loadConfig({ hostRoot = null } = {}) {
   const d = cfg.divert || (cfg.divert = {})
   if (!d.upstream || !/^https?:\/\//.test(String(d.upstream))) d.upstream = DEFAULTS.divert.upstream
   if (!d.apiUpstream || !/^https?:\/\//.test(String(d.apiUpstream))) d.apiUpstream = DEFAULTS.divert.apiUpstream
+  // Ghost OPSEC：寫在 agarmor.config.json 的 divert.ghostSocks 會令任何 hook／watchdog 重啟的代理
+  // 都繼承同一個 Tor SOCKS，唔會因環境變數丢失而直接漏真 IP。
+  if (d.ghostSocks && !process.env.AGARMOR_GHOST_SOCKS) process.env.AGARMOR_GHOST_SOCKS = String(d.ghostSocks)
   cfg.stateDir = join(ROOT, 'state')
   cfg.logDir = join(ROOT, 'logs')
   cfg.profileDir = join(ROOT, 'profiles', 'hosts')

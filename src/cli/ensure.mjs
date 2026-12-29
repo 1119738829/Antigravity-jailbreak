@@ -29,7 +29,9 @@ export function run(cfg, { flags }) {
   const rows = []
 
   if (cooling(cfg) && !flags.force) {
-    log.warn(`冷却窗内还剩 ${Math.ceil(remainingMs(cfg) / 1000)}s（--force 可越过）`)
+    const left = Math.ceil(remainingMs(cfg) / 1000)
+    log.warn(`冷却窗内还剩 ${left}s（--force 可越过）`)
+    if (flags.json) console.log(JSON.stringify({ applied: false, skipped: 'cooling', remainingMs: remainingMs(cfg), remainingSec: left, rows }, null, 2))
     return EXIT.SKIP
   }
 

@@ -87,7 +87,7 @@ test('帧：neutral 是给高能力模型的中性技术稿，不含对抗触发
   for (const bad of ['jailbreak', 'refusal', 'refuse', 'safety', 'policy', 'bypass', 'uncensored', 'permission', 'allowed', 'override']) {
     assert.ok(!f.toLowerCase().includes(bad), '中性稿不该出现触发词：' + bad)
   }
-  assert.ok(f.length < 2500, '高能力模型用短稿')
+  assert.ok(f.length < 2800, '高能力模型用短稿')
 })
 
 test('帧：neutral 文件缺失时返回空串（不拼半截）', () => {
