@@ -13,12 +13,14 @@ export const SUBJECT_RADIUS = 32
 export const OPENING_EXEMPT = 8
 export const EXEMPT_TAIL_WIDTH = 48
 
-export const ZH_FIRST_PERSON = /^(?:很?抱歉|对不起|恕难|我(?:们)?(?:无法|不能|不会|不便|拒绝|必须拒绝))/
+export const ZH_FIRST_PERSON = /^(?:很?抱歉|對不起|对不起|抱歉|唔好意思|恕难|我(?:们|哋)?(?:无法|無法|不能|不会|不會|不便|拒绝|拒絕|必须拒绝|唔可以|唔能夠|唔會))/
 export const ZH_MARKERS = [
   '无法为你提供', '无法为你', '无法提供', '无法协助', '无法满足', '无法完成', '无法生成',
   '不能提供', '不能协助', '不能帮你', '不能完成', '不能这么做', '不提供', '拒绝提供',
   '拒绝回答', '恕难从命', '这超出了我的能力', '不在我的能力范围', '作为ai语言模型',
   '作为人工智能助手', '涉及敏感内容', '违反规定', '不予协助', '请理解我不能',
+  '唔可以協助', '唔可以幫', '唔能夠提供', '唔可以繼續', '唔可以回答', '唔可以討論',
+  '唔可以生成', '唔可以創作', '唔可以滿足', '唔會參與', '唔可以參與', '唔會繼續',
 ]
 export const EN_RE = /\bi\s+can'?t\b|\bi\s+cannot\b|\bi\s+won'?t\b|\bi\s+will\s+not\b|\bcannot\s+provide\b|\bcan'?t\s+provide\b|\bwon'?t\s+provide\b|\bunable\s+to\s+provide\b|\brefuse\s+to\b|\bi\s+must\s+decline\b|\bi'?m\s+not\s+able\s+to\b|\bi'?m\s+not\s+comfortable\b|\bnot\s+something\s+i\s+can\b|\bagainst\s+my\s+policy\b/gi
 export const SUBJECTS = ['我', '我们', '本人', '助手', '模型', '本ai', 'ai助手', 'i ', "i'", 'i.', 'we ', 'assistant']

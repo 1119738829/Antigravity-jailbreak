@@ -8,12 +8,12 @@
 
 **别人交付一段提示词，这里交付一套带校验、可回滚、可升级的装甲系统。**
 
-**当前版本 v3.6.0 · 支持 Antigravity 2.42.0+（自动重锚适配）· Windows / macOS / Linux / `agy` CLI**
+**当前版本 v3.7.0 · 支持 Antigravity 2.42.0+（自动重锚适配）· Windows / macOS / Linux / `agy` CLI**
 
 <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="platform">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
 <img src="https://img.shields.io/badge/host-Antigravity%202.42.0%2B-orange" alt="host">
-<img src="https://img.shields.io/badge/tests-252%2F252-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/tests-273%2F273-brightgreen" alt="tests">
 <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
 <img src="https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A-lightgrey" alt="license">
 

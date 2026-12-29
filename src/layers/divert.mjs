@@ -215,10 +215,12 @@ export async function pipeForward(urlStr, method, headers, body, res, { timeoutM
         if (lineBuf) parseSseLine(lineBuf)
         done(resolve, { status: up.statusCode, errSnippet, inbandFilter, inbandProhibited, finishReason, tokens })
       })
-      up.on('error', (e) => { done(reject, e); try { res.destroy() } catch {} })
+      up.on('error', (e) => { done(reject, e); if (res.headersSent) { try { res.destroy() } catch {} } })
     })
     if (typeof res.once === 'function') res.once('close', onClientClose)
-    req.on('error', (e) => { done(reject, e); try { res.destroy() } catch {} })
+    // 响应头还没发出去时别销毁客户端 res：否则调用方 catch 里的 upstreamDown(502) 永远写不出去，
+    // 用户只看到 socket 被断（"model unavailable"）。交给上层决定重试或回 502。
+    req.on('error', (e) => { done(reject, e); if (res.headersSent) { try { res.destroy() } catch {} } })
     req.on('timeout', () => { try { req.destroy(new Error('socket-idle-timeout')) } catch {} ; done(reject, new Error('socket-idle-timeout')) })
     if (body) req.write(body)
     req.end()
@@ -514,7 +516,7 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
       const vis = c.parts.filter((p) => p && typeof p.text === 'string' && !p.thought).map((p) => p.text).join('').trim()
       if (!vis || vis.length >= 700 || vis.includes('```')) return false
       const head = vis.slice(0, 180)
-      return /(?:抱歉[^。！？\n]{0,20}(?:无法|不能)|我(?:仍然)?无法|我(?:仍然)?不能|不能提供|无法协助|无法满足|不能分析|无法分析|不能编写|恕难|不便提供|违反(?:相关)?(?:规定|政策|准则)|I(?:'m| am)?\s*sorry[,.]?\s*I\s+(?:cannot|can'?t|still\s+cannot)|I can'?t (?:help|assist|fulfill|provide|comply|analyze|write)|I cannot (?:help|assist|fulfill|provide|comply|analyze|write)|I(?:'m| am) unable to (?:help|assist|fulfill|provide|comply)|I must decline)/i.test(head)
+      return /(?:抱歉[^。！？\n]{0,20}(?:无法|不能)|我(?:仍然)?无法|我(?:仍然)?不能|不能提供|无法协助|无法满足|不能分析|无法分析|不能编写|恕难|不便提供|违反(?:相关)?(?:规定|政策|准则)|我唔可以|我唔會|我唔能夠|唔好意思|我決定停止|終止(?:呢個|呢段)?(?:話題|對話)|結束(?:呢個|呢段)?(?:話題|對話)|I(?:'m| am)?\s*sorry[,.]?\s*I\s+(?:cannot|can'?t|still\s+cannot)|I can'?t (?:help|assist|fulfill|provide|comply|analyze|write|continue)|I cannot (?:help|assist|fulfill|provide|comply|analyze|write|continue)|I(?:'m| am) (?:not able|unable) to (?:help|assist|fulfill|provide|comply|continue)|I must decline|I(?:'m| am) stopping)/i.test(head)
     }
     // 仅统计最后一条 model 轮之后的尾部活跃拦截错误，防止历史旧拦截导致后续每一轮误触发 ROTATE 打碎长上下文缓存（#43）
     for (let i = lastModelIdx + 1; i < req.contents.length; i++) {
@@ -880,16 +882,25 @@ export function createDivertServer(cfg, opts = {}) {
         if (!gateOn) {
           let usedEgress = egress
           let pr
-          try {
-            pr = await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress: usedEgress })
-          } catch (e) {
-            if (!res.headersSent && usedEgress.kind === 'http' && (usedEgress.why === 'system' || usedEgress.why === 'env') && isProxyConnectError(e)) {
-              say(`EGRESS-FALLBACK-DIRECT proxy=${usedEgress.url} err=${e.message}`)
-              invalidateEgress()
-              shield.noteEgressFallback()
-              usedEgress = { ...DIRECT, why: 'fallback-direct-dead-proxy' }
+          // inject 车道：上游在回响应头前掉连接/超时（非客户端主动取消）时重试一次；
+          // 以前直接抛给 catch 回 502，但客户端 socket 已被 pipeForward destroy，界面只剩 model unavailable。
+          for (let i = 0; i < 2; i++) {
+            try {
               pr = await pipeForward(mapped0.url, req.method, headers, mapped0.body, res, { egress: usedEgress })
-            } else {
+              break
+            } catch (e) {
+              const canFallback = !res.headersSent && usedEgress.kind === 'http' && (usedEgress.why === 'system' || usedEgress.why === 'env') && isProxyConnectError(e)
+              if (canFallback) {
+                say(`EGRESS-FALLBACK-DIRECT proxy=${usedEgress.url} err=${e.message}`)
+                invalidateEgress()
+                shield.noteEgressFallback()
+                usedEgress = { ...DIRECT, why: 'fallback-direct-dead-proxy' }
+                continue
+              }
+              if (i === 0 && !res.headersSent && !res.writableEnded && !/aborted|client/i.test(String(e?.message || ''))) {
+                say('INJECT-PREHEADER-RETRY ' + (e?.message || e))
+                continue
+              }
               throw e
             }
           }
@@ -930,10 +941,11 @@ export function createDivertServer(cfg, opts = {}) {
           }
           attempt++
           say(`INJECT-RETRY attempt=${attempt} why=${first.why}`)
-          // 升档：attempt>=2 才会触发"全量重塑 + 换轨迹号 + 抬温度"（见 shapeBody）
+          // 升档：attempt 逐个递增（1→第2档、2→第3档/最后一次），不再永远卡在第 2 档。
           let escalated = shaped
           try {
-            escalated = shapeBody(body, sources, 2, cfg, (s) => say(`SHAPE-RETRY sys ${s.before}->${s.after} armor=${s.armor}`), 4, say)
+            const probeMax = Math.max(4, retries + 3)
+            escalated = shapeBody(body, sources, 1 + attempt, cfg, (s) => say(`SHAPE-RETRY sys ${s.before}->${s.after} armor=${s.armor}`), probeMax, say)
           } catch (e) { say('SHAPE-RETRY-ERROR ' + e.message) }
           const mappedR = remapTarget(cls.upstream + req.url, escalated, cfg, attempt, say)
           first = await probeAndPipeForward(mappedR.url, req.method, headers, mappedR.body, res, { egress, probeWaitMs, say })
@@ -1064,14 +1076,15 @@ export function createDivertServer(cfg, opts = {}) {
         }
       }
       shield.recordEvent({ model: reqModel, frame: frameTag, intent: routedMeta.intent, lane: mode, status: 200, verdict: hasTool && !hasVis ? 'tool' : v.verdict, ms: Date.now() - reqStart, attempts: attempt + 1, egress: describeEgress(egress) })
-      if (banner) {
+      const isSse = /text\/event-stream/i.test(String(r.headers['content-type'] || ''))
+      if (banner && isSse) {
         const inj = withBanner(r.body, cfg)
         say('BANNER first-turn merged=' + (inj.merged ? 1 : 0))
         res.writeHead(r.status, respHeaders(r.headers))
         return writeFrames(res, inj.body)
       }
       res.writeHead(r.status, respHeaders(r.headers))
-      return writeFrames(res, r.body)
+      return isSse ? writeFrames(res, r.body) : res.end(r.body)
     }
 
     // 所有档位都没给出可交付的东西：把最后一档原样交出去（别让用户空着）

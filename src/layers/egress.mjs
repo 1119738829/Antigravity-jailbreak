@@ -31,7 +31,9 @@ export function parseProxyUrl(raw) {
     const u = new URL(s)
     if (!/^https?:$/.test(u.protocol)) return null   // socks / PAC 暂不支持，明确返回 null 而不是瞎猜
     if (!u.hostname || !u.port) return null
-    return { kind: 'http', url: `${u.protocol}//${u.hostname}:${u.port}` }
+    // 保留代理认证凭据（http://user:pass@host:port）；无凭据时 url 与原格式完全一致
+    const auth = (u.username || u.password) ? `${u.username}${u.password ? ':' + u.password : ''}@` : ''
+    return { kind: 'http', url: `${u.protocol}//${auth}${u.hostname}:${u.port}` }
   } catch { return null }
 }
 
@@ -162,7 +164,11 @@ export function egressRisk(e) {
 export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000) {
   const p = new URL(proxyUrl)
   return new Promise((resolve, reject) => {
-    const sock = netConnect({ host: p.hostname, port: Number(p.port || 80) })
+    const isTlsProxy = /^https:$/i.test(p.protocol)
+    const proxyPort = Number(p.port || (isTlsProxy ? 443 : 80))
+    const sock = isTlsProxy
+      ? tlsConnect({ host: p.hostname, port: proxyPort, servername: p.hostname })
+      : netConnect({ host: p.hostname, port: proxyPort })
     let tls = null
     let done = false
     const fail = (e) => {
@@ -175,10 +181,13 @@ export function tunnelViaProxy(proxyUrl, host, port, timeoutMs = 20000) {
     }
     const timer = setTimeout(() => fail(new Error('proxy-connect-timeout')), timeoutMs)
     timer.unref && timer.unref()
+    const user = p.username ? decodeURIComponent(p.username) : ''
+    const pass = p.password ? decodeURIComponent(p.password) : ''
+    const proxyAuth = (user || pass) ? 'Proxy-Authorization: Basic ' + Buffer.from(user + ':' + pass).toString('base64') + '\r\n' : ''
 
     sock.on('error', fail)
-    sock.on('connect', () => {
-      sock.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\nProxy-Connection: keep-alive\r\n\r\n`)
+    sock.on(isTlsProxy ? 'secureConnect' : 'connect', () => {
+      sock.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\nProxy-Connection: keep-alive\r\n${proxyAuth}\r\n`)
     })
     let buf = ''
     const onData = (chunk) => {

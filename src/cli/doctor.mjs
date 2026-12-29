@@ -2,7 +2,8 @@
 import { existsSync, writeFileSync, rmSync } from 'node:fs'
 import { join, dirname, basename } from 'node:path'
 import { EXIT } from '../util/args.mjs'
-import { processRunning, listening } from '../probe/alive.mjs'
+import { processRunning, listening, probeAlive } from '../probe/alive.mjs'
+import { portFree } from '../util/net.mjs'
 import { hookTargets, readHooks } from '../layers/hooks.mjs'
 import { resolveEgress, describeEgress } from '../layers/egress.mjs'
 
@@ -44,6 +45,17 @@ function danglingHooks(cfg) {
   return bad
 }
 
+/** 端口诊断四态：空闲 / 本机代理健康 / 第三方占用 / 系统保留（听不到也绑不上）。 */
+export async function diagnosePort(cfg, port) {
+  const alive = await probeAlive(port)
+  if (alive.ok) return { state: 'own-proxy-healthy', detail: '本机代理健康（200 ok）' }
+  const l = listening(port)
+  if (l.listening) return { state: 'foreign-in-use', detail: '被其他程序占用（探活非 200 ok）' }
+  const free = await portFree(port)
+  if (free) return { state: 'available', detail: '空闲' }
+  return { state: 'reserved-or-bind-failed', detail: '系统保留段或权限受限，端口监听不到也绑不上' }
+}
+
 export async function run(cfg, { flags }) {
   const items = []
   const push = (name, ok, detail = '') => items.push({ name, ok, detail })
@@ -69,9 +81,8 @@ export async function run(cfg, { flags }) {
   const app = processRunning('Antigravity.exe')
   push('Antigravity 状态', true, app.running ? '运行中 → 写 exe/asar 会 deferred；重启用 agarmor app restart' : '未运行 → 可直接写 exe/asar')
   for (const port of [cfg.divert?.port ?? 50100, cfg.hud?.port ?? 50101]) {
-    let busy = listening(port).listening
-    if (!busy) { await new Promise((r) => setTimeout(r, 200)); busy = listening(port).listening }
-    push(`端口 ${port}`, true, busy ? '被占用' : '空闲')
+    const d = await diagnosePort(cfg, port)
+    push(`端口 ${port}`, true, d.state + ' · ' + d.detail)
   }
 
   // 出站代理诊断：显式暴露 SOCKS5/PAC 忽略提示，帮助排查 #45（model unavailable）

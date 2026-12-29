@@ -51,7 +51,7 @@ MAJOR="$("$NODE_BIN" -e "process.stdout.write(process.versions.node.split('.')[0
 HAS_DESKTOP=0
 if [ "$CLI_ONLY" -eq 0 ]; then
   if [ -n "$APP_ARG" ]; then
-    "$NODE_BIN" "$CLI" host probe "$APP_ARG" >/dev/null 2>&1 && HAS_DESKTOP=1
+    "$NODE_BIN" "$CLI" host probe --app="$APP_ARG" >/dev/null 2>&1 && HAS_DESKTOP=1
   else
     "$NODE_BIN" "$CLI" host probe >/dev/null 2>&1 && HAS_DESKTOP=1
   fi
@@ -85,7 +85,7 @@ else
   sleep 2
   echo "[*] 开始全量安装（规则 / 钩子 / 端点改道 / 角标 / 判官补丁 / agy CLI / 冻结更新器）"
   if [ -n "$APP_ARG" ]; then
-    "$NODE_BIN" "$CLI" install --apply --force "$APP_ARG" || fail "安装过程中有层没打上（看上面输出）。"
+    "$NODE_BIN" "$CLI" install --app="$APP_ARG" --apply --force || fail "安装过程中有层没打上（看上面输出）。"
   else
     "$NODE_BIN" "$CLI" install --apply --force || fail "安装过程中有层没打上（看上面输出）。"
   fi

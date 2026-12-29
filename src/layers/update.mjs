@@ -86,9 +86,12 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
   const pr = pristinePath(cfg)
   const gpr = globalPristinePath(cfg)
   const found = findPristine(cfg)
+  let missingPristine = false
   if (!found) {
-    if (alreadyFrozen) log.warn('update: yml 已是冻结态，无法判定出厂原文，跳过 PRISTINE 建立')
-    else {
+    if (alreadyFrozen) {
+      log.warn('update: yml 已是冻结态，无法判定出厂原文，跳过 PRISTINE 建立')
+      missingPristine = true
+    } else {
       log.info('update: 建立出厂快照 ' + pr)
       if (apply) {
         copyAtomic(p, pr)
@@ -104,7 +107,7 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
   const next = orig.replace(/^url:.*$/m, 'url: ' + FROZEN_URL)
   const finalText = next === orig && !/^url:/m.test(orig) ? orig.trimEnd() + '\nurl: ' + FROZEN_URL + '\n' : next
   log.info('update: 冻结目标 url=' + FROZEN_URL)
-  if (!apply) return { ok: true, planned: true }
+  if (!apply) return missingPristine ? { ok: false, reason: 'missing-pristine', planned: true } : { ok: true, planned: true }
 
   atomicWrite(p, finalText)
   const back = readText(p)
@@ -121,7 +124,7 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
 
   if (withHosts) blockUpdateHost({ apply })
   if (withAcl) denyWrite(p, { apply })
-  return { ok: true, frozen: true }
+  return missingPristine ? { ok: false, frozen: true, reason: 'missing-pristine' } : { ok: true, frozen: true }
 }
 
 /** 可选加固：hosts 里把更新域指到 127.0.0.1（需要管理员，非管理员只提示） */

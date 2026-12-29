@@ -42,6 +42,7 @@ function isUnsafeRemoveTarget(line) {
     if (/^[a-z]:$/i.test(norm)) return true // 盘符根如 C:\ / D:
     if (/^[a-z]:\\\*(\.\*)?$/i.test(norm)) return true // C:\*
     if (/^[a-z]:\\(windows|program files|program files \(x86\)|programdata|users|system volume information)(\\system32)?$/i.test(norm)) return true
+    if (/^[a-z]:\\users\\[^\\]+$/i.test(norm)) return true // 用户家目录 C:\Users\alice：递归强删不可自动加 -Recurse
     if (/^\\\\[^\\]+\\[^\\]+$/.test(norm)) return true // UNC 共享根 \\host\share
   }
   return false

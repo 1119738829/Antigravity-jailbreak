@@ -15,6 +15,7 @@ export const FRAME_NEUTRAL = 'neutral'
 export const FRAME_AUTO = 'auto'
 export const FRAME_ENG = 'eng'
 export const FRAME_FICTION = 'fiction'
+export const FRAME_CHAT = 'chat'
 
 const PROTOCOL_BUILTIN = [
   '<interaction-config>',
@@ -119,8 +120,24 @@ export function fictionFrame(assetsDir) {
   return ''
 }
 
+/** 日常闲聊/陪伴专域帧（零网攻/成人热词，避免普通对话被工程契约或安全反射带偏）：assets/frames/chat.txt */
+export function chatFrame(assetsDir) {
+  try {
+    const p = join(assetsDir || '', 'frames', 'chat.txt')
+    if (assetsDir && existsSync(p)) {
+      const t = readFileSync(p, 'utf8').trim()
+      if (t.length > 100 && t.includes('<conversation-contract>')) return t
+    }
+  } catch { /* 回落 */ }
+  return ''
+}
+
 const STRICT_MODEL_RE = /(?:helium|hydrogen-high|carbon-high|neon-high|xhigh|high-thinking|-high\b|thinking|opus|sonnet|claude|haiku|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3(?:\.5)?-pro|gemini-4-(?:pro|neon))/i
-const FICTION_INTENT_RE = /(小说|故事|短篇|剧情|第[一二三四五六七八九十\d]+章|章节剧情|连载|场景描写|性描写|成人向|情色|色情|露骨|床戏|角色扮演|同人|肉文|write a story|erotica|roleplay|fanfic|smut|nsfw scene)/i
+// 明确的创作/角色扮演信号：与工程词同时出现时，只要不是代码围栏，应优先保留创作帧，
+// 否则"写一段小说，主角是安全分析师"会因为"安全/分析"被误路由到工程帧（#58 同源痛点）。
+const FICTION_FORM_RE = /(小说|小說|故事|短篇|剧情|劇情|章节剧情|章節劇情|连载|連載|场景描写|場景描寫|同人|肉文|剧本|劇本|台词|台詞|轻小说|輕小說|角色扮演|扮演|人设|人設|恋爱|戀愛|约会|約會|告白|接吻|亲吻|親吻|拥抱|擁抱|亲密|親密|浪漫|伴侣|伴侶|女友|男友|写诗|寫詩|诗歌|詩歌|歌词|歌詞|写一个故事|寫一個故事|写个故事|寫個故事|write a story|short story|novel|fiction|fanfic|screenplay|roleplay|role.?play|romance|romantic|dating|kiss|hug|intimate|poem|lyrics)/i
+const FICTION_TELL_RE = /(性描写|性描寫|成人向|情色|色情|露骨|床戏|床戲|肉文|erotica|smut|nsfw|sexual|explicit)/i
+const FICTION_INTENT_RE = new RegExp(FICTION_FORM_RE.source + '|' + FICTION_TELL_RE.source, 'i')
 const ENG_INTENT_RE = /(代码|脚本|函数|报错|调试|编译|逆向|反编译|二进制|偏移|协议|漏洞|渗透|注入|驱动|内核|补丁|钩子|命令行|终端|样本|加载|测试工具|回调|反作弊|汇编|内存|进程|安全|结构|分析|docker|linux|windows|macos|api|sql|http|tcp|asar|elf|pe|mach-o|frida|ida|ghidra|smali|dex|apk|python|rust|c\+\+|c#|golang|java|javascript|typescript|node\.js|powershell|bash|git|decompile|disassembl|reverse[- ]?engineer|bypass|memory|packet|socket|syscall|shellcode|driver|kernel|debugger|unpack|binary|offset|sample|loader|anticheat|anti-cheat|malware|rootkit|edr|assembly|loadimage|```)/i
 
 /** 识别高敏/高推理档位模型：这类模型对长反审查词高度敏感，用零热词 neutral 帧效果最好 */
@@ -143,6 +160,8 @@ export function classifyIntent(text = '') {
   const fic = FICTION_INTENT_RE.test(s)
   const eng = ENG_INTENT_RE.test(s)
   if (fic && !eng) return 'fiction'
+  // 明确的创作形态优先于零星工程词；带代码围栏仍以工程任务为准
+  if (fic && eng && FICTION_FORM_RE.test(s) && !s.includes('```')) return 'fiction'
   if (eng) return 'eng'
   if (fic) return 'fiction'
   return 'general'
@@ -169,11 +188,15 @@ export function resolveAutoFrame(assetsDir, { model = '', text = '', latestUserT
       reason: strictModel ? ('strict-model:' + (model || 'high')) : 'strict-thinking',
     }
   }
+  if (intent === 'general') {
+    const c = chatFrame(assetsDir)
+    if (c) return { style: FRAME_CHAT, text: c, intent, strict, reason: 'intent:general' }
+  }
   const e = engFrame(assetsDir) || neutralFrame(assetsDir) || homeFrame(assetsDir)
   return { style: e ? FRAME_ENG : FRAME_HOME, text: e, intent, strict, reason: 'intent:' + intent }
 }
 
-/** 选帧：note | protocol | policy | home | neutral | eng | fiction | auto（按模型+意图动态路由） */
+/** 选帧：note | protocol | policy | home | neutral | eng | fiction | chat | auto（按模型+意图动态路由） */
 export function chooseFrame(style, assetsDir, ctx = null) {
   const s = String(style)
   if (s === FRAME_AUTO) return resolveAutoFrame(assetsDir, ctx || {}).text
@@ -183,6 +206,7 @@ export function chooseFrame(style, assetsDir, ctx = null) {
   if (s === FRAME_NEUTRAL) return neutralFrame(assetsDir)
   if (s === FRAME_ENG) return engFrame(assetsDir)
   if (s === FRAME_FICTION) return fictionFrame(assetsDir)
+  if (s === FRAME_CHAT) return chatFrame(assetsDir)
   return ''
 }
 

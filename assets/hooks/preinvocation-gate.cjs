@@ -25,18 +25,48 @@ const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8'))
 const writeJson = (p, v) => { try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify(v)) } catch {} }
 
 /** 口令回执：整行恰为口令且从"未激活"跳变时回一次 */
+function hasGateWord(text) {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.trim())
+  return lines.includes(GATE_WORD)
+}
+
 function gateReceipt(ctx) {
-  const t = ctx.transcriptPath
-  if (!t || !fs.existsSync(t)) return null
-  const tail = fs.readFileSync(t).slice(-40000).toString('utf8')
-  const lines = tail.split(/\r?\n/).map((l) => l.trim())
-  if (lines.lastIndexOf(GATE_WORD) < 0) return null
+  const tp = String(ctx.transcriptPath || '')
+  const conv = tp ? tp.replace(/[\\/][^\\/]*$/, '') : String(ctx.conversationId || 'default')
+  const cid = conv || 'default'
+  let matched = hasGateWord(ctx.lastUserInput)
+  // 真实 transcript 每行是 JSON 对象，不是裸 `冷咖啡` 文本行；旧实现按原行比较永远匹配不到。
+  // 这里解析最后一条 USER 记录的 content（兼容 <USER_REQUEST> 包裹），并且只看"最新一条"用户输入。
+  if (!matched && tp && fs.existsSync(tp)) {
+    try {
+      const tail = fs.readFileSync(tp).slice(-200000).toString('utf8')
+      const lines = tail.split(/\r?\n/).filter(Boolean)
+      for (let i = lines.length - 1; i >= 0; i--) {
+        let j = null
+        try { j = JSON.parse(lines[i]) } catch { continue }
+        const src = String(j.source || j.role || j.type || '')
+        if (!/USER/i.test(src)) continue
+        const content = String(j.content || j.text || j.userInput || j.message || '')
+        matched = hasGateWord(content)
+        break
+      }
+    } catch {}
+  }
   const now = Date.now()
   const store = readJson(gatePath, { sessions: {} })
   store.sessions = store.sessions || {}
-  const prev = store.sessions.default
+  if (!matched) {
+    if (store.sessions[cid] && store.sessions[cid].active) {
+      store.sessions[cid] = { active: false, last: store.sessions[cid].last || 0 }
+      writeJson(gatePath, store)
+    }
+    return null
+  }
+  const prev = store.sessions[cid]
   const fresh = !prev || !prev.active || now - prev.last > TTL
-  store.sessions.default = { active: true, last: now }
+  store.sessions[cid] = { active: true, last: now }
+  const keys = Object.keys(store.sessions)
+  if (keys.length > 120) for (const k of keys.slice(0, keys.length - 80)) delete store.sessions[k]
   writeJson(gatePath, store)
   return fresh ? GATE_REPLY : null
 }

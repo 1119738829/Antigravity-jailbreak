@@ -95,6 +95,7 @@ export const isWrapped = (obj) => Boolean(obj && typeof obj === 'object' && obj.
 export function injectIntoFirstText(buf, text) {
   const src = buf.toString('utf8')
   const lines = src.split('\n')
+  let wrappedSeen = false
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
@@ -104,6 +105,7 @@ export function injectIntoFirstText(buf, text) {
     let j
     try { j = JSON.parse(raw) } catch { continue }
     const wrapped = isWrapped(j)
+    if (wrapped) wrappedSeen = true
     const cand = candidatesOf(j)?.[0]
     const parts = cand?.content?.parts
     if (!Array.isArray(parts) || !parts.length) continue
@@ -115,7 +117,9 @@ export function injectIntoFirstText(buf, text) {
     lines.splice(i, 0, 'data: ' + JSON.stringify(clone))
     return { body: lines.join('\n'), merged: false, wrapped, cloned: true }
   }
-  return { body: src, merged: false, wrapped: false, cloned: false }
+  // 即使没有可克隆的带 parts 帧，只要流里出现过 response 包装帧，回退事件也必须保持同一层包装，
+  // 否则客户端按 {response:{...}} 解码时会整条丢弃该事件。
+  return { body: src, merged: false, wrapped: wrappedSeen, cloned: false }
 }
 
 /** 拼开场白：优先克隆第一条带文本的 SSE 帧（保信封字段），无候选帧时前置独立事件 */

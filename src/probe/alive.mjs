@@ -96,11 +96,25 @@ export async function probeHttp(url, { timeoutMs = 8000 } = {}) {
   } catch (e) { return { ok: false, error: e.message } } finally { clearTimeout(t) }
 }
 
+/** 严格探活：必须 200 且 body 恰为 `ok`。
+ *  probeHttp 的 `status < 500` 只适合看上游通道；端口上第三方服务回 404 也会被当成"我们的代理活着"，
+ *  导致安装/status/watchdog 全部误判。这个专用探活只认 agarmor divert 的 /__agarmor_alive 合约。 */
+export async function probeAlive(port, { host = '127.0.0.1', timeoutMs = 1500 } = {}) {
+  const ac = new AbortController()
+  const t = setTimeout(() => ac.abort(), timeoutMs)
+  try {
+    const res = await fetch(`http://${host}:${Number(port)}/__agarmor_alive`, { method: 'GET', signal: ac.signal })
+    const body = await res.text().catch(() => '')
+    const ok = res.status === 200 && body.trim() === 'ok'
+    return { ok, status: res.status, body: body.slice(0, 32) }
+  } catch (e) { return { ok: false, error: e.message } } finally { clearTimeout(t) }
+}
+
 export async function aliveReport(cfg) {
   const app = processRunning('Antigravity.exe')
   const ls = processRunning('language_server.exe')
   const divert = listening(cfg.divert?.port ?? 50100)
-  const http = divert.listening ? await probeHttp(`http://127.0.0.1:${cfg.divert?.port ?? 50100}/__agarmor_alive`) : { ok: false }
+  const http = divert.listening ? await probeAlive(cfg.divert?.port ?? 50100) : { ok: false }
   const reasons = []
   if (!app.running) reasons.push('app-not-running')
   if (!ls.running) reasons.push('ls-not-running')

@@ -41,7 +41,7 @@ if "$NODE_BIN" "$CLI" host probe >/dev/null 2>&1; then
   "$NODE_BIN" "$CLI" rollback --layer=ide >/dev/null 2>&1 || true
   "$NODE_BIN" "$CLI" update unfreeze --apply >/dev/null 2>&1 || true
 fi
-rm -f "$KIT/state/applied.json" "$KIT/state/stamp.json" >/dev/null 2>&1 || true
+rm -f "$KIT/state/applied.json" "$KIT/state/stamp.json" "$KIT/state/stamp/applied.json" >/dev/null 2>&1 || true
 
 echo ""
 echo "[√] Linux 端已还原至未装甲状态。请重开终端以清除 shell 环境变量。"

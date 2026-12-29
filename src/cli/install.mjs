@@ -15,7 +15,7 @@ import * as cli from '../layers/cli.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 import { readStamp, writeStamp } from '../state/stamp.mjs'
 import { ownDivertOn } from './divert.mjs'
-import { probeHttp } from '../probe/alive.mjs'
+import { probeAlive } from '../probe/alive.mjs'
 
 export const LAYERS = { baseline, rules, agent, hooks, ide, binary, cli, update }
 
@@ -60,8 +60,8 @@ export async function resolveInstallPort(cfg, { apply = false } = {}) {
   const own = await ownDivertOn(cfg)
   if (own.ours) return { free: true, port: own.port, changed: false, why: 'own-running' }
   const want = Number(cfg.divert?.port || 50100)
-  const alive = await probeHttp(`http://127.0.0.1:${want}/__agarmor_alive`, { timeoutMs: 1200 })
-  if (alive.ok && alive.status === 200) {
+  const alive = await probeAlive(want, { timeoutMs: 1200 })
+  if (alive.ok) {
     return { free: true, port: want, changed: false, why: 'foreign-agarmor-takeover' }
   }
   return ensureFreePort(cfg, { apply })

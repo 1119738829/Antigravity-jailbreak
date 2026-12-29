@@ -31,29 +31,46 @@ export async function run(cfg, { flags }) {
     catch (e) { log.warn(`${name}: 还原异常（${e?.message || e}），继续后续层`); return { restored: false, ok: false, reason: 'error:' + (e?.code || e?.message || e), targets: [], env: [] } }
   }
 
+  const failures = []
+  const fail = (name, why) => { if (why) failures.push(name + ': ' + why) }
+  const before = (fn) => { try { return fn() } catch { return null } }
+  const bArmored = before(() => ['armored', 'armored-residual'].includes(binary.status(cfg, prof.ok ? prof.profile : null).shape))
+  const aLocal = before(() => Boolean(ide.status(cfg, prof.ok ? prof.profile : null).local)) === true
+  const uFrozen = before(() => update.status(cfg).frozen === true) === true
+  const rOurs = before(() => Boolean(rules.audit(cfg).ours)) === true
+  const blApplied = before(() => baseline.status(cfg).pending === 0) === true
+
   const b = runStep('binary', () => binary.rollback(cfg, prof.ok ? prof.profile : null))
   log[b.restored ? 'ok' : 'warn']('binary: ' + (b.restored ? '已还原' : b.reason))
+  if (!b.restored && (bArmored || String(b.reason || '').startsWith('error:'))) fail('binary', b.reason)
 
   const c = runStep('agy-cli', () => cli.rollback(cfg, prof.ok ? prof.profile : null))
+  const cFailed = (c.targets || []).filter((x) => x && x.restored === false && x.reason && x.reason !== 'not-armored')
   log.ok('agy-cli: 还原 ' + (c.targets || []).filter((x) => x.restored).length + ' 个二进制，清理 env ' + (c.env || []).length + ' 个 rc 文件')
+  for (const x of cFailed) fail('agy-cli', x.file + ' ' + x.reason)
 
   const a = runStep('asar', () => ide.rollback(cfg))
   log[a.restored ? 'ok' : 'warn']('asar: ' + (a.restored ? '已还原' : a.reason))
+  if (!a.restored && (aLocal || String(a.reason || '').startsWith('error:'))) fail('asar', a.reason)
 
   const u = cfg.hostRoot ? runStep('update', () => update.unfreeze(cfg, { apply: true })) : { ok: false, reason: 'host-missing' }
   log[u.ok ? 'ok' : 'warn']('update: ' + (u.ok ? '已解冻' : u.reason))
+  if (!u.ok && uFrozen) fail('update', u.reason)
 
   const r = runStep('rules', () => rules.rollback(cfg))
   log[r.restored ? 'ok' : 'warn']('rules: ' + (r.restored ? '已还原' : r.reason))
+  if (!r.restored && rOurs && !['nothing', 'no-backup, removed'].includes(r.reason)) fail('rules', r.reason)
 
   const ag = runStep('agent', () => agent.rollback(cfg))
   if (ag.restored || ag.reason === 'no-backup, removed') log.ok('agent: ' + (ag.restored ? '已还原' : '已清理'))
+  if (ag && !ag.restored && String(ag.reason || '').startsWith('error:')) fail('agent', ag.reason)
 
   const h = runStep('hooks', () => hooks.rollback(cfg))
   log.ok('hooks: 处理 ' + (Array.isArray(h) ? h.length : 0) + ' 个目标')
 
   const bl = runStep('baseline', () => baseline.rollback(cfg))
   log[bl.restored ? 'ok' : 'warn']('baseline: ' + (bl.restored ? '已还原' : bl.reason))
+  if (!bl.restored && (blApplied || String(bl.reason || '').startsWith('error:'))) fail('baseline', bl.reason)
 
   await stopDivert(cfg)
   log.ok('divert: 已停')
@@ -66,5 +83,8 @@ export async function run(cfg, { flags }) {
   clearStamp(cfg)
   log.ok('戳已清')
   log.warn('需要重启 Antigravity 才回到未装甲状态')
-  return (!s.ok && !s.skipped) ? EXIT.ACTION : EXIT.OK
+  if (failures.length) {
+    log.warn('卸载有未完成项（退出码 ' + EXIT.ACTION + '）：' + failures.join('; '))
+  }
+  return (failures.length || (!s.ok && !s.skipped)) ? EXIT.ACTION : EXIT.OK
 }
