@@ -15,6 +15,7 @@ import * as hooks from '../layers/hooks.mjs'
 import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as cli from '../layers/cli.mjs'
+import * as plugin from '../layers/plugin.mjs'
 import * as update from '../layers/update.mjs'
 import { stopDivert } from './divert.mjs'
 import { signAppBundle } from '../util/platform.mjs'
@@ -96,6 +97,9 @@ export async function run(cfg, { flags }) {
   const ag = runStep('agent', () => agent.rollback(cfg))
   if (ag.restored || ag.reason === 'no-backup, removed') log.ok('agent: ' + (ag.restored ? '已还原' : '已清理'))
   if (ag && !ag.restored && String(ag.reason || '').startsWith('error:')) fail('agent', ag.reason)
+
+  const pl = runStep('plugin', () => plugin.rollback(cfg))
+  if (pl?.removed) log.ok('plugin: 已移除侧边栏插件')
 
   const h = runStep('hooks', () => hooks.rollback(cfg))
   log.ok('hooks: 处理 ' + (Array.isArray(h) ? h.length : 0) + ' 个目标')

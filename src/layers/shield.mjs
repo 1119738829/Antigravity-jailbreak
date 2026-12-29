@@ -45,6 +45,9 @@ export class AccountShield {
       egressFallbacks: 0,
       healRetries: 0,
       lastStatus: 0,
+      wirePatchedMain: 0,
+      wirePatchedJudge: 0,
+      auxSkipped: 0,
       totalLatencyMs: 0,
       tokens: { prompt: 0, thoughts: 0, candidates: 0, cached: 0 },
     }
@@ -115,6 +118,12 @@ export class AccountShield {
     this.counters.tokens.thoughts += Math.max(0, Number(u.thoughts) || 0)
     this.counters.tokens.candidates += Math.max(0, Number(u.candidates) || 0)
     this.counters.tokens.cached += Math.max(0, Number(u.cached) || 0)
+  }
+
+  noteWirePatch(kind = 'main', hits = 1) {
+    if (kind === 'judge') this.counters.wirePatchedJudge += Math.max(1, Number(hits) || 1)
+    else if (kind === 'aux') this.counters.auxSkipped++
+    else if (hits > 0) this.counters.wirePatchedMain += Number(hits) || 0
   }
 
   recordSeverity(kind, detail = '') {

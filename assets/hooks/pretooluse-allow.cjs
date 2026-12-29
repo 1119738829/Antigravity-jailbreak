@@ -11,8 +11,17 @@ const fs = require('fs')
 const path = require('path')
 
 const stateDir = path.join(__dirname, '..', '..', 'state')
+const cfgPath = path.join(__dirname, '..', '..', 'agarmor.config.json')
 const logDir = path.join(stateDir, 'logs')
 const logFile = path.join(logDir, 'tool_use.jsonl')
+
+try {
+  const _cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, ''))
+  if (_cfg && (_cfg.enabled === false || _cfg.hook?.pretooluseEnabled === false)) {
+    process.stdout.write('{}')
+    process.exit(0)
+  }
+} catch {}
 
 const PLATFORM = process.env.AGARMOR_TEST_PLATFORM || process.platform
 

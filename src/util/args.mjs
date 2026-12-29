@@ -1,7 +1,7 @@
 // 参数：只认白名单，未知参数报错（防止 --aply 这种静默拼错）
 export const FLAGS = new Set([
   'apply', 'json', 'force', 'force-foreign', 'dry', 'with-acl', 'clean', 'with-hosts',
-  'help', 'version', 'all', 'verbose', 'watchdog', 'lite', 'native', 'accept-all', 'freeze-baseline',
+  'help', 'version', 'all', 'verbose', 'watchdog', 'lite', 'native', 'zero-patch', 'accept-all', 'freeze-baseline',
 ])
 export const OPTS = new Set([
   'layer', 'workspaces', 'attempts', 'target', 'gate-mode', 'accept',
@@ -45,13 +45,13 @@ export const USAGE = `agarmor <command> [options]
 
   easy     [on|upgrade|edit|reset|test] 新手一键：破甲 / 升级 / 改自己提示词
   status   [--json] [--app=]            全层体检
-  verify   [--json] [--layer=] [--lite|--native] 审计
+  verify   [--json] [--layer=] [--lite|--native|--zero-patch] 审计
   doctor   [--json] [--app=]            环境门与出站代理诊断
   chats    [--all] [--verbose] [--limit=] [--dir=] [--json]  扫描 Antigravity chat，分辨 router 误判 vs 云端模型硬拒
   host probe [--json] [--app=]          宿主画像 / 锚点存活 / 形状门
-  install  [--apply] [--layer=] [--lite|--native] [--force] [--force-foreign] 分层安装（默认 dry-run）
-  ensure   [--apply] [--force] [--lite|--native] 幂等自愈
-  rollback --layer=                      单层还原（baseline|rules|agent|hooks|ide|binary|cli|update）
+  install  [--apply] [--layer=] [--lite|--native|--zero-patch] [--force] [--force-foreign] 分层安装（默认 dry-run）
+  ensure   [--apply] [--force] [--lite|--native|--zero-patch] 幂等自愈
+  rollback --layer=                      单层还原（baseline|rules|agent|hooks|ide|binary|cli|update|plugin）
   uninstall [--apply]                   全量逆放
   reanchor [--apply] [--accept=|--accept-all] 重锚流水线
   divert   <start|stop|status|run|watchdog> [--port=] [--mode=] [--watchdog] 改道代理

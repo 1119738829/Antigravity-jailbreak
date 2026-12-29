@@ -32,7 +32,7 @@ export async function run(cfg, { flags, opts }) {
     const ide = await import('../layers/ide.mjs')
     const st = ide.status(cfg, prof.ok ? prof.profile : null)
     const wantBadge = cfg.badge?.enabled !== false
-    const clean = st.pending === 0 && Boolean(st.local) && st.unpacked > 0 && st.hasOrig && (!wantBadge || st.badged)
+    const clean = st.pending === 0 && Boolean(st.local) && st.unpacked > 0 && st.hasOrig && (wantBadge ? st.badged : !st.badged)
     out.layers.ide = { clean, ...st }
   }
   if (liteOnly || layer === 'baseline') {

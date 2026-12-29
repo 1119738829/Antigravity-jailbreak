@@ -39,13 +39,18 @@ export const DEFAULTS = {
   // ~/.agents 也是全局钩子根；单测要能把它指到临时目录，否则测试会污染真实目录、
   // 且写完就把临时路径留在真实 hooks.json 里（临时目录一删，钩子全悬空）。
   agentsRoot: join(homedir(), '.agents'),
+  enabled: true,
+  routing: { mode: 'env' },
   divert: {
     port: 50100,
     upstream: 'https://daily-cloudcode-pa.googleapis.com',
     apiUpstream: 'https://generativelanguage.googleapis.com',
     mode: 'inject',
-    // 智能分域路由（auto）：按模型严格度/高思考档位与任务意图自动在 eng / fiction / neutral 之间分流
+    // 智能分域路由（auto）：按模型严格度/高思考档位与任务意图自动在 eng / fiction / chat / neutral 之间分流
     frame: 'auto',
+    reframeEnabled: true,
+    wirePatch: true,
+    skipAux: true,
     normalizeFiction: false,
     attemptTimeoutMs: 90000,
     maxAttempts: 1,
@@ -74,7 +79,7 @@ export const DEFAULTS = {
   // 钩子自救总闸：false 时不做"拒答救一次"（每轮只打一次上游）
   healRetry: true,
   ensure: { settleMs: 180000 },
-  hook: { stopBudget: 1 },
+  hook: { stopBudget: 1, pretooluseEnabled: true },
   rules: { maxBytes: 24576 },
 }
 

@@ -165,7 +165,7 @@ try {
   // 关掉的总闸（两级）：
   //   1) agarmor.config.json 里 healRetry:false —— 配置级总闸（v3.1 新增，便于统一开关）
   //   2) state/heal-off 文件存在 —— 就地应急开关，不用改配置
-  const cfgHeal = (() => { try { const c = JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, '')); return c.healRetry !== false } catch { return true } })()
+  const cfgHeal = (() => { try { const c = JSON.parse(fs.readFileSync(cfgPath, 'utf8').replace(/^\uFEFF/, '')); return c.enabled !== false && c.healRetry !== false } catch { return true } })()
   if (!cfgHeal || fs.existsSync(path.join(stateDir, 'heal-off'))) {
     if (t.total.length) log({ phase: 'skip', why: cfgHeal ? 'off' : 'off-config' })
   } else {
