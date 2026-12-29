@@ -10,12 +10,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const MARK = '/* agarmor-badge v17 */'
+export const MARK = '/* agarmor-badge v19 */'
 export const OLD_MARKS = [
   '/* agarmor-badge v1 */', '/* agarmor-badge v2 */', '/* agarmor-badge v3 */', '/* agarmor-badge v4 */',
   '/* agarmor-badge v5 */', '/* agarmor-badge v6 */', '/* agarmor-badge v7 */', '/* agarmor-badge v8 */',
   '/* agarmor-badge v9 */', '/* agarmor-badge v10 */', '/* agarmor-badge v11 */', '/* agarmor-badge v12 */',
-  '/* agarmor-badge v13 */', '/* agarmor-badge v14 */', '/* agarmor-badge v15 */', '/* agarmor-badge v16 */', MARK,
+  '/* agarmor-badge v13 */', '/* agarmor-badge v14 */', '/* agarmor-badge v15 */', '/* agarmor-badge v16 */',
+  '/* agarmor-badge v17 */', '/* agarmor-badge v18 */', MARK,
 ]
 export const TEXT = '无限N代'
 export const SOURCE = 'https://openorigin.link/'
@@ -59,7 +60,7 @@ export const badgeJs = (logoSrcUrl = '', { watermark = false } = {}) => {
     : ''
 
   return `(() => {
-  const V = 23
+  const V = 25
   const WM = ${watermark ? 'true' : 'false'}
   const LOGO = ${JSON.stringify(watermark ? logoSrcUrl : '')}
 
@@ -76,8 +77,10 @@ export const badgeJs = (logoSrcUrl = '', { watermark = false } = {}) => {
         /* 角标：白底 + 绿字，单一色调，不用荧光 */
         '#agarmor-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 13px;border-radius:999px;',
         'background:#ffffff;color:#12b76a;border:1px solid rgba(18,183,106,.55);',
-        'font:700 13px/1.5 system-ui,"Segoe UI",sans-serif;letter-spacing:.6px;cursor:pointer;user-select:none;',
+        'font:700 13px/1.5 system-ui,"Segoe UI",sans-serif;letter-spacing:.6px;cursor:grab;user-select:none;touch-action:none;',
         'box-shadow:0 2px 10px rgba(0,0,0,.16);transition:transform .16s ease,box-shadow .16s ease}',
+        // Electron 的标题栏 drag 区域会吞鼠标事件；角标可能被拖到其上方。
+        '#agarmor-badge,#agarmor-badge *{-webkit-app-region:no-drag!important;app-region:no-drag!important}',
         '#agarmor-badge:hover{transform:translateY(-1px);box-shadow:0 4px 16px rgba(18,183,106,.35)}',
         '#agarmor-badge .ag-dot{width:6px;height:6px;border-radius:50%;background:#12b76a}',
         ${JSON.stringify(wmCss)}
@@ -127,11 +130,60 @@ export const badgeJs = (logoSrcUrl = '', { watermark = false } = {}) => {
   const d = EXIST || document.createElement('div')
   d.id = 'agarmor-badge'
   d.innerHTML = '<span class="ag-dot"></span><span>${TEXT}</span>'
-  d.title = '项目来源 O站 ${SOURCE} · AI 技术研究开源论坛'
+  d.title = '拖动调整位置，右键恢复自动位置；点击查看项目来源'
   Object.assign(d.style, {
     position: 'fixed', left: '0px', top: '0px', right: 'auto', bottom: 'auto', zIndex: '2147483001',
   })
-  d.onclick = () => { try { window.open(${JSON.stringify(SOURCE)}, '_blank') } catch (e) {} }
+  const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi))
+  const validPosition = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) &&
+    p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1
+  let saved = validPosition(window.__agarmorBadgeSavedPosition) ? window.__agarmorBadgeSavedPosition : null
+  let drag = null
+  let suppressClick = false
+  const moveNotice = (p) => {
+    window.__agarmorBadgeMoved = { ...p, id: String(Date.now()) + '-' + Math.random() }
+  }
+  d.onpointerdown = (e) => {
+    if (e.button !== 0) return
+    const r = d.getBoundingClientRect()
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: r.left, top: r.top, moved: false }
+    try { d.setPointerCapture(e.pointerId) } catch (e) {}
+  }
+  d.onpointermove = (e) => {
+    if (!drag || e.pointerId !== drag.id) return
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return
+    drag.moved = true
+    e.preventDefault()
+    const bw = d.offsetWidth || 72, bh = d.offsetHeight || 24
+    d.style.left = Math.round(clamp(drag.left + dx, 6, Math.max(6, innerWidth - bw - 6))) + 'px'
+    d.style.top = Math.round(clamp(drag.top + dy, 6, Math.max(6, innerHeight - bh - 6))) + 'px'
+  }
+  d.onpointerup = (e) => {
+    if (!drag || e.pointerId !== drag.id) return
+    if (drag.moved) {
+      const bw = d.offsetWidth || 72, bh = d.offsetHeight || 24
+      saved = {
+        x: clamp(parseFloat(d.style.left) / Math.max(1, innerWidth - bw), 0, 1),
+        y: clamp(parseFloat(d.style.top) / Math.max(1, innerHeight - bh), 0, 1),
+      }
+      moveNotice(saved)
+      suppressClick = true
+      setTimeout(() => { suppressClick = false }, 0)
+    }
+    drag = null
+  }
+  d.onpointercancel = () => { drag = null }
+  d.oncontextmenu = (e) => {
+    e.preventDefault()
+    saved = null
+    moveNotice({ reset: true })
+    place()
+  }
+  d.onclick = (e) => {
+    if (suppressClick) { e.preventDefault(); suppressClick = false; return }
+    try { window.open(${JSON.stringify(SOURCE)}, '_blank') } catch (e) {}
+  }
   // 挂在 documentElement 而不是 body：SPA 首屏会把 body 的子节点整片换掉
   if (!d.isConnected) document.documentElement.appendChild(d)
   window.__agarmorBadgeV = V
@@ -189,6 +241,7 @@ export const badgeJs = (logoSrcUrl = '', { watermark = false } = {}) => {
     if (!d.isConnected) document.documentElement.appendChild(d) // 被 SPA 清掉就补回
     ensureWatermark()
     hideAppBackground()
+    if (drag) return
 
     // 水印按**窗口**居中（背景居中就是整窗正中，不跟着侧栏/输入框跑）
     if (WM) {
@@ -206,9 +259,12 @@ export const badgeJs = (logoSrcUrl = '', { watermark = false } = {}) => {
 
     const br = d.getBoundingClientRect()
     const bw = br.width || 72, bh = br.height || 24
-    const a = findAnchor()
+    const a = saved ? null : findAnchor()
     let left, top
-    if (a) {
+    if (saved) {
+      left = saved.x * Math.max(0, innerWidth - bw)
+      top = saved.y * Math.max(0, innerHeight - bh)
+    } else if (a) {
       const r = a.getBoundingClientRect()
       left = r.left + r.width / 2 - bw / 2
       top = r.top - bh - 8
@@ -256,6 +312,27 @@ export function badgeBlock(opts = {}) {
     MARK,
     'try {',
     "  const { app: _agApp, webContents: _agWcApi } = require('electron')",
+    '  const _agFs = require("fs"), _agPath = require("path")',
+    '  const _agPosFile = () => _agPath.join(_agApp.getPath("userData"), "agarmor-badge-position.json")',
+    '  const _agValidPos = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y) && p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1',
+    '  const _agReadPos = () => { try { const p = JSON.parse(_agFs.readFileSync(_agPosFile(), "utf8")); return _agValidPos(p) ? { x: p.x, y: p.y } : null } catch (e) { return null } }',
+    '  const _agSavePos = (p) => { try { if (p.reset) _agFs.rmSync(_agPosFile(), { force: true }); else if (_agValidPos(p)) _agFs.writeFileSync(_agPosFile(), JSON.stringify({ x: p.x, y: p.y }), { mode: 0o600 }) } catch (e) {} }',
+    '  const _agPosWatch = new WeakSet()',
+    '  const _agWatch = (_wc) => {',
+    '    if (_agPosWatch.has(_wc)) return',
+    '    _agPosWatch.add(_wc)',
+    '    let lastId = null',
+    '    const timer = setInterval(() => {',
+    '      if (_wc.isDestroyed && _wc.isDestroyed()) { clearInterval(timer); return }',
+    '      if (!/^https?:\\/\\/127\\.0\\.0\\.1/.test((_wc.getURL && _wc.getURL()) || "")) return',
+    '      _wc.executeJavaScript("window.__agarmorBadgeMoved || null").then((p) => {',
+    '        if (!p || !p.id || p.id === lastId) return',
+    '        lastId = p.id',
+    '        _agSavePos(p)',
+    '      }).catch(() => {})',
+    '    }, 500)',
+    '    timer.unref && timer.unref()',
+    '  }',
     '  const _agDbg = (m) => { try { require("fs").appendFileSync(process.env.AGARMOR_BADGE_DEBUG || require("path").join(require("os").tmpdir(), "agarmor-badge.log"), Date.now() + " " + m + "\\n") } catch (e) {} }',
     '  const _agPut = (_wc) => {',
     '    _agDbg("put called")',
@@ -264,8 +341,9 @@ export function badgeBlock(opts = {}) {
     '    _agDbg("url=" + u.slice(0, 60))',
     '    if (!' + re + '.test(u)) { _agDbg("skip url"); return }',
     '    _agDbg("injecting")',
-    '    const run = () => { try { _wc.executeJavaScript(' + js + ').then(() => _agDbg("resolved")).catch((e) => _agDbg("rejected " + (e && e.message))) } catch (e) { _agDbg("throw " + e.message) } }',
+    '    const run = () => { try { _wc.executeJavaScript("window.__agarmorBadgeSavedPosition = " + JSON.stringify(_agReadPos()) + ";" + ' + js + ').then(() => _agDbg("resolved")).catch((e) => _agDbg("rejected " + (e && e.message))) } catch (e) { _agDbg("throw " + e.message) } }',
     '    run()',
+    '    _agWatch(_wc)',
     '    let n = 0',
     '    const t = setInterval(() => { n++; run(); if (n >= 5) clearInterval(t) }, 1500)',
     '    t.unref && t.unref()',

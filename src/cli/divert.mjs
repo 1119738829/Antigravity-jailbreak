@@ -42,7 +42,17 @@ function ensureWatchdog(cfg) {
  */
 export async function ownDivertOn(cfg, port = Number(cfg.divert?.port || 0)) {
   if (!port || !listening(port).listening) return { ours: false, port }
-  if (!alive(readPid(cfg))) return { ours: false, port }
+  // macOS 的 launchd 直接执行 "divert run"，不会生成 divert.pid。
+  // 用端口监听进程及命令行确认归属，避免重装时误把自己的代理当作冲突端口。
+  if (IS_MAC) {
+    try {
+      const out = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8', timeout: 10000 })
+      const pid = Number(out.split(/\s+/).find(Boolean)) || 0
+      if (!alive(pid)) return { ours: false, port }
+      const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 10000 })
+      if (!cmd.includes(join(ROOT, 'bin', 'agarmor.mjs')) || !cmd.includes('divert run')) return { ours: false, port }
+    } catch { return { ours: false, port } }
+  } else if (!alive(readPid(cfg))) return { ours: false, port }
   const http = await probeAlive(port)
   return { ours: http.ok, port }
 }
