@@ -16,6 +16,7 @@ import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as cli from '../layers/cli.mjs'
 import * as plugin from '../layers/plugin.mjs'
+import * as envroute from '../layers/envroute.mjs'
 import * as memembed from '../layers/memembed.mjs'
 import * as update from '../layers/update.mjs'
 import { stopDivert } from './divert.mjs'
@@ -101,6 +102,9 @@ export async function run(cfg, { flags }) {
 
   const pl = runStep('plugin', () => plugin.rollback(cfg))
   if (pl?.removed) log.ok('plugin: 已移除侧边栏插件')
+
+  const er = runStep('envroute', () => envroute.rollback(cfg))
+  if (er?.removed) log.ok('envroute: 已清理零改盘环境变量 CLOUD_CODE_URL')
 
   try {
     const mr = memembed.restore(cfg)

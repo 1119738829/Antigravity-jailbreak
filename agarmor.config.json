@@ -19,7 +19,7 @@
     "gzipResponse": true,
     "modelMap": {},
     "escalateModel": "",
-    "ghostSocks": "127.0.0.1:9050"
+    "ghostSocks": ""
   },
   "badge": {
     "enabled": true

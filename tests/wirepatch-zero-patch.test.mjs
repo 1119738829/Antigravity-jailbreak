@@ -212,7 +212,7 @@ test('end-to-end divert server routes aux, judge, main, and live OFF toggle clea
 
 test('plugin layer installs, verifies, and rolls back native sidebar plugin cleanly; --zero-patch skips host patching', () => {
   const layers = parseLayers({}, { 'zero-patch': true })
-  assert.deepEqual(layers, ['baseline', 'rules', 'hooks', 'plugin'])
+  assert.deepEqual(layers, ['baseline', 'rules', 'hooks', 'plugin', 'envroute'])
   assert.ok(!layers.includes('ide') && !layers.includes('binary') && !layers.includes('update'))
 
   const html = createPanelHtml()

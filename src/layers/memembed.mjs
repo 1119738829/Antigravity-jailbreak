@@ -356,13 +356,14 @@ public static class AgMemEmbed {
                             slotReports.Add("\\"" + keys[i] + "\\":{\\"state\\":\\"slot-write-failed\\"}");
                             continue;
                         }
-                        if (oldAlloc != 0) VirtualFreeEx(h, new IntPtr(unchecked((long)oldAlloc)), UIntPtr.Zero, MEM_RELEASE);
+                        // 不立即 VirtualFreeEx(oldAlloc)，避免 language_server 并发读取旧模板的极窄竞态（旧块仅十几 KB，进程退出自动回收）
                         slotReports.Add("\\"" + keys[i] + "\\":{\\"state\\":\\"patched\\",\\"changed\\":true,\\"len\\":" + payload.Length + "}");
                     } else if (action == "restore") {
                         if (isOriginal) {
                             slotReports.Add("\\"" + keys[i] + "\\":{\\"state\\":\\"original\\",\\"changed\\":false}");
                         } else if (hasMagic && savedOrigPtr != 0) {
                             if (WriteSlot(h, slotAddr, savedOrigPtr, savedOrigLen)) {
+                                System.Threading.Thread.Sleep(50);
                                 VirtualFreeEx(h, new IntPtr(unchecked((long)(curPtr - 32))), UIntPtr.Zero, MEM_RELEASE);
                                 slotReports.Add("\\"" + keys[i] + "\\":{\\"state\\":\\"original\\",\\"changed\\":true}");
                             } else {

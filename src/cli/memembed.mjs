@@ -22,8 +22,12 @@ export function run(cfg, sub, opts = {}) {
     if (!r.applied) { log.error('memembed: 注入失败 ' + (r.error || r.reason)); return EXIT.ACTION }
     if (!r.procs.length) { log.info('memembed: 当前未检测到运行中的 language_server.exe（待宿主启动后自动注入）'); return EXIT.OK }
     for (const p of r.procs) {
-      if (!p.ok) log.warn(`memembed: PID ${p.pid} 失败 (${p.error})`)
-      else log.ok(`memembed: PID ${p.pid} base=${p.base} identity=${p.slots?.identity?.state} guidelines=${p.slots?.guidelines?.state}`)
+      if (!p.ok) {
+        const hint = String(p.error || '').includes('open-failed:5') ? '（权限不足：请以管理员身份运行或重启普通权限的 Antigravity）' : ''
+        log.warn(`memembed: PID ${p.pid} 失败 (${p.error})${hint}`)
+      } else {
+        log.ok(`memembed: PID ${p.pid} base=${p.base} identity=${p.slots?.identity?.state} guidelines=${p.slots?.guidelines?.state}`)
+      }
     }
     return EXIT.OK
   }

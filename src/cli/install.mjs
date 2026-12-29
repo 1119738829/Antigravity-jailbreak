@@ -13,16 +13,17 @@ import * as binary from '../layers/binary.mjs'
 import * as update from '../layers/update.mjs'
 import * as cli from '../layers/cli.mjs'
 import * as plugin from '../layers/plugin.mjs'
+import * as envroute from '../layers/envroute.mjs'
 import * as memembed from '../layers/memembed.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 import { readStamp, writeStamp } from '../state/stamp.mjs'
 import { ownDivertOn } from './divert.mjs'
 import { probeAlive } from '../probe/alive.mjs'
 
-export const LAYERS = { baseline, rules, agent, hooks, plugin, ide, binary, cli, update }
+export const LAYERS = { baseline, rules, agent, hooks, plugin, envroute, ide, binary, cli, update }
 
 export function parseLayers(opts, flags = {}) {
-  if (flags['zero-patch']) return ['baseline', 'rules', 'hooks', 'plugin']
+  if (flags['zero-patch']) return ['baseline', 'rules', 'hooks', 'plugin', 'envroute']
   if (flags.native) return ['baseline', 'rules', 'agent', 'hooks']
   if (flags.lite) return ['baseline', 'rules', 'hooks']
   if (!opts.layer) return ['baseline', 'rules', 'hooks', 'ide', 'binary', 'cli', 'update']
@@ -46,7 +47,7 @@ export function run(cfg, { flags, opts }) {
   // 写 asar 改道之前必须先确认 divert 端口可用：
   // 端口被第三方占用时，asar 一改就吊死（代理起不来 = 掉登录）。
   // 被占就顺延到空闲端口并写回配置，asar 与代理用同一个新端口。
-  if (layers.includes('ide')) {
+  if (layers.includes('ide') || layers.includes('envroute')) {
     return ensurePortThenInstall(cfg, { flags, opts, layers, workspaces, prof, pending, worst, rows })
   }
   return installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, rows })
@@ -152,7 +153,9 @@ function installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, r
       const mr = memembed.apply(cfg)
       if (mr.supported && mr.procs?.length) {
         const okCount = mr.procs.filter((p) => p.ok).length
+        const denied = mr.procs.some((p) => String(p.error || '').includes('open-failed:5'))
         log.ok(`memembed: 已为 ${okCount}/${mr.procs.length} 个运行中 language_server 注入内存模板`)
+        if (denied) log.warn('memembed: 部分进程因权限不足（ERROR_ACCESS_DENIED）无法注入，请以管理员权限重跑或重启普通权限的 Antigravity')
       }
     } catch {}
   }
