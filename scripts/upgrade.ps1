@@ -98,7 +98,15 @@ if (-not $ok) {
 
 if ($ok) {
   Write-Host '[*] 套用最新版并修复所有层 ...' -ForegroundColor Cyan
-  $c1 = Run-Node @('ensure', '--apply')
+  $isZeroPatch = $false
+  try {
+    $cfgPath = Join-Path $Kit 'agarmor.config.json'
+    if (Test-Path $cfgPath) {
+      $c = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($c.routing -and $c.routing.mode -eq 'env') { $isZeroPatch = $true }
+    }
+  } catch {}
+  $c1 = if ($isZeroPatch) { Run-Node @('ensure', '--apply', '--zero-patch') } else { Run-Node @('ensure', '--apply') }
   Run-Node @('scrub', 'apply') | Out-Null
   $c2 = Run-Node @('divert', 'start', '--watchdog')
   if ($c1 -eq 0 -and $c2 -eq 0) {

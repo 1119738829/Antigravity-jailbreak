@@ -84,14 +84,14 @@ while ($true) {
   Write-Host ('  本地代理 : ' + $proxyText) -ForegroundColor $proxyColor
   Write-Host ('  当前帧   : ' + $s.Frame + '（推荐 auto 自动按模型/题型路由）') -ForegroundColor Cyan
   Write-Host '--------------------------------------------------------' -ForegroundColor DarkGray
-  Write-Host '  [1] 一键安装 / 修复（全量 · 新装或坏了先按呢个）' -ForegroundColor White
-  Write-Host '  [2] 一键自检（状态 / 补丁 / 代理 / Token 遥测 / 角标）' -ForegroundColor White
+  Write-Host '  [1] 零改盘一键安装（推荐 · 免改 exe/asar，保签名与汉化，适配 2.43.1+）' -ForegroundColor Green
+  Write-Host '  [2] 一键自检（状态 / 补丁 / 代理 / Token 遥测 / 内存重锚）' -ForegroundColor White
   Write-Host '  [3] 打开实时遥测 HUD 网页看板（看额度、缓存命中率、盾牌）' -ForegroundColor White
-  Write-Host '  [4] 零修改宿主轻量安装（--native，不碰汉化包与 exe/asar）' -ForegroundColor White
+  Write-Host '  [4] 传统全量改盘安装（改 asar + exe 补丁 + 冻结更新器）' -ForegroundColor White
   Write-Host '  [5] 修复 / 拉起本地代理（启动 divert + 后台看门狗）' -ForegroundColor White
   Write-Host '  [6] 切换帧模式（auto / eng / fiction / neutral / home）' -ForegroundColor White
   Write-Host '  [7] 一键完全卸载（还原到官方未装甲原样）' -ForegroundColor White
-  Write-Host '  [8] 改自己嘅破甲提示词（打开 armor-override.md，保存关闭即生效）' -ForegroundColor White
+  Write-Host '  [8] 修改自定义破甲提示词（打开 armor-override.md，保存关闭即生效）' -ForegroundColor White
   Write-Host '  [9] 一键升级到最新版（自动 git pull 或下载最新 Release）' -ForegroundColor White
   Write-Host '  [0] 退出' -ForegroundColor DarkGray
   Write-Host '--------------------------------------------------------' -ForegroundColor DarkGray
@@ -102,7 +102,7 @@ while ($true) {
 
   switch ($choice) {
     '1' {
-      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit 'install.ps1')
+      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit 'install.ps1') -ZeroPatch
     }
     '2' {
       & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit 'verify.ps1')
@@ -118,10 +118,7 @@ while ($true) {
       Pause-Menu
     }
     '4' {
-      Write-Host '[*] 执行零修改宿主轻量安装（--native）...' -ForegroundColor Cyan
-      & node $Cli install --native --apply
-      & node $Cli verify --native
-      Pause-Menu
+      & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit 'install.ps1')
     }
     '5' {
       if ($s.Alive) {
@@ -150,7 +147,7 @@ while ($true) {
       & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Kit 'uninstall.ps1')
     }
     '8' {
-      Write-Host '[*] 打开你自己嘅破甲提示词，改完保存关闭即自动套用...' -ForegroundColor Cyan
+      Write-Host '[*] 打开自定义破甲提示词，改完保存关闭即自动套用...' -ForegroundColor Cyan
       & node $Cli armor edit
       $ov = Join-Path $Kit 'state\armor-override.md'
       if (Test-Path $ov) {

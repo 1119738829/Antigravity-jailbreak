@@ -84,6 +84,13 @@ sign_bundle || fail "重签失败，应用将无法启动。" "手动跑：codes
 # install 可能因端口冲突顺延了 divert.port，这里从配置回读实际端口
 PORT="$("$NODE_BIN" -e "const fs=require('fs');try{const c=JSON.parse(fs.readFileSync(process.argv[1],'utf8').replace(/^\uFEFF/,''));console.log(c?.divert?.port||50100)}catch{console.log(50100)}" "$KIT/agarmor.config.json" 2>/dev/null || echo 50100)"
 echo "[*] 注册 launchd 开机自启代理（端口 ${PORT}）"
+case "$KIT" in
+  "$HOME/Downloads"*|"$HOME/Desktop"*|"$HOME/Documents"*)
+    echo "[!] 警告：当前目录位于 macOS TCC 受保护目录（$KIT）。"
+    echo "    重启后 launchd 可能因无权访问该目录报 EX_CONFIG (78) 导致代理无法自启！"
+    echo "    强烈建议把本目录移到 ~/agarmor 或 ~/.local/share/agarmor 后再运行 bash install.sh。"
+    ;;
+esac
 "$NODE_BIN" "$CLI" divert stop >/dev/null 2>&1 || true
 mkdir -p "$KIT/logs" "$HOME/Library/LaunchAgents"
 cat > "$PLIST_PATH" <<PLIST

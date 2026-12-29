@@ -1,4 +1,7 @@
 ﻿# 无限N代-反重力 · 安装
+param(
+  [switch]$ZeroPatch
+)
 
 # 严禁设为 Stop：Windows PowerShell 下 node 往 stderr 打一条 WARN（如"需要重启生效"）
 # 就会触发 NativeCommandError 终止脚本导致窗口瞬间闪退！
@@ -75,43 +78,59 @@ $shape = if ($info.binary -and $info.binary.shape) { $info.binary.shape } else {
 $cov = if ($info.binary -and $null -ne $info.binary.coverage) { [math]::Round(($info.binary.coverage * 100), 1) } else { 0 }
 Write-Host ('[*] 二进制锚点覆盖：' + $cov + '%（形状 ' + $shape + '）') -ForegroundColor Cyan
 
-if ($shape -eq 'foreign' -or $shape -eq 'foreign-armor' -or $cov -lt 85) {
-  Write-Host ''
-  Write-Host ('[!] 这个版本没有专门适配（覆盖 ' + $cov + '%），打补丁有风险。') -ForegroundColor Yellow
-  Write-Host '    继续会在打完后做自检，失败会自动还原；但仍建议先备份。' -ForegroundColor Yellow
-  $go = Read-Host '    仍要继续？[y/N]'
-  if ($go -notmatch '^[Yy]') { Fail '已按你的选择中止。' '把 resources\bin\language_server.exe 发给作者做适配。' }
-}
+if (-not $ZeroPatch) {
+  if ($shape -eq 'foreign' -or $shape -eq 'foreign-armor' -or $cov -lt 85) {
+    Write-Host ''
+    Write-Host ('[!] 这个版本没有专门适配（覆盖 ' + $cov + '%），打补丁有风险。') -ForegroundColor Yellow
+    Write-Host '    推荐改用零改盘模式（install.ps1 -ZeroPatch），不改 exe/asar。' -ForegroundColor Yellow
+    $go = Read-Host '    仍要继续全量改盘？[y/N]'
+    if ($go -notmatch '^[Yy]') { Fail '已按你的选择中止。' '可运行：powershell -File install.ps1 -ZeroPatch' }
+  }
 
-# 3) 关闭 Antigravity（连子进程树一起，并等到真的退出）
-$stopScript = Join-Path $Kit 'scripts\stop-host.ps1'
-if (Test-Path $stopScript) { . $stopScript } else { function Stop-AntigravityAndWait { param($TimeoutSeconds) Get-Process -Name 'Antigravity','language_server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 6; return 1 } }
-$running = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue)
-if ($running.Count -gt 0) {
-  Write-Host ''
-  Write-Host ('[*] 关闭 Antigravity（' + $running.Count + ' 个进程，连子进程树）并等待句柄释放…') -ForegroundColor Cyan
-  $n = Stop-AntigravityAndWait -TimeoutSeconds 25
-  $left = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue).Count
-  if ($left -gt 0) {
-    Write-Host ('[!] 还有 ' + $left + ' 个进程没退（可能被安全软件拦住）。继续安装，binary 层若撞 locked 会自动重试/回滚。') -ForegroundColor Yellow
-  } else {
-    Write-Host ('[*] 已全部退出（' + $n + ' 个）') -ForegroundColor Cyan
+  # 3) 关闭 Antigravity（连子进程树一起，并等到真的退出）
+  $stopScript = Join-Path $Kit 'scripts\stop-host.ps1'
+  if (Test-Path $stopScript) { . $stopScript } else { function Stop-AntigravityAndWait { param($TimeoutSeconds) Get-Process -Name 'Antigravity','language_server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 6; return 1 } }
+  $running = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue)
+  if ($running.Count -gt 0) {
+    Write-Host ''
+    Write-Host ('[*] 关闭 Antigravity（' + $running.Count + ' 个进程，连子进程树）并等待句柄释放…') -ForegroundColor Cyan
+    $n = Stop-AntigravityAndWait -TimeoutSeconds 25
+    $left = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue).Count
+    if ($left -gt 0) {
+      Write-Host ('[!] 还有 ' + $left + ' 个进程没退（可能被安全软件拦住）。继续安装，binary 层若撞 locked 会自动重试/回滚。') -ForegroundColor Yellow
+    } else {
+      Write-Host ('[*] 已全部退出（' + $n + ' 个）') -ForegroundColor Cyan
+    }
   }
 }
 
-# 4) 安装（分层，失败即停）
+# 4) 安装（分层，严格检查 install 自身退出码，不被 scrub 覆盖）
 Write-Host ''
-Write-Host '[*] 开始安装（规则 / 钩子 / 端点改道 / 角标 / 判官补丁 / 冻结更新器）' -ForegroundColor Cyan
-& node $Cli install --apply --force
-& node $Cli scrub apply
-if ($LASTEXITCODE -ne 0) { Fail '安装过程中有层没打上（看上面输出）。' '可以直接重跑本安装，已对齐的层会自动跳过。' }
+if ($ZeroPatch) {
+  Write-Host '[*] 开始零改盘安装（规则 / 钩子 / 原生侧边栏插件 / CLOUD_CODE_URL / 内存模板重锚）' -ForegroundColor Cyan
+  & node $Cli install --zero-patch --apply
+  $installCode = $LASTEXITCODE
+  & node $Cli scrub apply
+  if ($installCode -ne 0) { Fail '零改盘安装未能全部落盘（看上面输出）。' '可直接重跑，已对齐的层会自动跳过。' }
+} else {
+  Write-Host '[*] 开始安装（规则 / 钩子 / 端点改道 / 角标 / 判官补丁 / 冻结更新器）' -ForegroundColor Cyan
+  & node $Cli install --apply --force
+  $installCode = $LASTEXITCODE
+  & node $Cli scrub apply
+  if ($installCode -ne 0) { Fail '安装过程中有层没打上（看上面输出）。' '可以直接重跑本安装，已对齐的层会自动跳过；也可尝试零改盘模式（00-点我开始.cmd 选 [1]）。' }
+}
 
-# 5) 起代理：这里是硬前置——asar 已经指向本机，代理不活就等于掉登录（顺带拉起后台看门狗）
+# 5) 起代理：这里是硬前置——代理不活就等于掉登录（顺带拉起后台看门狗）
 & node $Cli divert start --watchdog
 if ($LASTEXITCODE -ne 0) {
   Write-Host ''
-  Write-Host '[!] 代理没起来，先把 asar 还原成官方原件（宁可掉装甲，也不掉登录）' -ForegroundColor Yellow
-  & node $Cli rollback --layer=ide --apply | Out-Null
+  if ($ZeroPatch) {
+    Write-Host '[!] 代理没起来，先清理 CLOUD_CODE_URL 环境变量（宁可掉装甲，也不掉登录）' -ForegroundColor Yellow
+    & node $Cli rollback --layer=envroute --apply | Out-Null
+  } else {
+    Write-Host '[!] 代理没起来，先把 asar 还原成官方原件（宁可掉装甲，也不掉登录）' -ForegroundColor Yellow
+    & node $Cli rollback --layer=ide --apply | Out-Null
+  }
   Fail '本地代理启动失败，已回滚改道以免账号登不上。' '重跑本安装；仍失败就 卸载.cmd 并反馈日志 logs\divert.log。'
 }
 
@@ -159,6 +178,24 @@ if (-not $autoStartOk) {
 
 # 6) 启动并验证
 Write-Host ''
+if ($ZeroPatch) {
+  Write-Host '[*] 校验零改盘配置与内存重锚状态' -ForegroundColor Cyan
+  & node $Cli verify --zero-patch
+  $vcode = $LASTEXITCODE
+  & node $Cli memembed status
+  if ($vcode -eq 0) {
+    Write-Host ''
+    Write-Host '[√] 零改盘双引擎安装完成！（零改 exe/asar，保留官方签名与汉化）' -ForegroundColor Green
+    Write-Host '    请完全重启 Antigravity 使 CLOUD_CODE_URL 环境变量生效，侧边栏可打开「无限N代」插件面板。' -ForegroundColor Green
+    Write-Host ''
+    Pause-IfInteractive
+    [Environment]::Exit(0)
+  }
+  Write-Host '[!] 零改盘自检未全过（看上面输出）。' -ForegroundColor Yellow
+  Pause-IfInteractive
+  exit 1
+}
+
 Write-Host '[*] 启动 Antigravity 并自检' -ForegroundColor Cyan
 & node $Cli app start --cdp=9222 | Out-Null
 Start-Sleep -Seconds 22

@@ -5,7 +5,7 @@ import { planEdits } from '../host/anchors.mjs'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
 
-const VALID_LAYERS = new Set(['binary', 'ide', 'baseline', 'rules', 'agent', 'hooks', 'cli', 'update'])
+const VALID_LAYERS = new Set(['binary', 'ide', 'baseline', 'rules', 'agent', 'hooks', 'plugin', 'envroute', 'cli', 'update'])
 
 export async function run(cfg, { flags, opts }) {
   const layer = opts.layer || null
@@ -13,9 +13,10 @@ export async function run(cfg, { flags, opts }) {
     log.error('未知层: ' + layer + '（可用：' + [...VALID_LAYERS].join('/') + '）')
     return EXIT.FATAL
   }
-  const liteOnly = Boolean(flags.lite || flags.native)
+  const zeroPatch = Boolean(flags['zero-patch'])
+  const liteOnly = Boolean(flags.lite || flags.native || zeroPatch)
   const prof = loadProfile(cfg)
-  if (!prof.ok && !liteOnly && layer !== 'hooks' && layer !== 'agent' && layer !== 'rules' && layer !== 'baseline' && layer !== 'update') {
+  if (!prof.ok && !liteOnly && layer !== 'hooks' && layer !== 'agent' && layer !== 'rules' && layer !== 'baseline' && layer !== 'update' && layer !== 'plugin' && layer !== 'envroute') {
     log.error('画像不可用: ' + prof.error)
     return EXIT.FATAL
   }
@@ -49,6 +50,16 @@ export async function run(cfg, { flags, opts }) {
     const agent = await import('../layers/agent.mjs')
     const st = agent.status(cfg)
     out.layers.agent = { clean: st.pending === 0, ...st }
+  }
+  if (zeroPatch || layer === 'plugin') {
+    const plugin = await import('../layers/plugin.mjs')
+    const st = plugin.status(cfg)
+    out.layers.plugin = { clean: st.pending === 0, ...st }
+  }
+  if (zeroPatch || layer === 'envroute') {
+    const envroute = await import('../layers/envroute.mjs')
+    const st = envroute.status(cfg)
+    out.layers.envroute = { clean: st.pending === 0, ...st }
   }
   // 钩子：2.39 起失败是 fail-open，必须真的跑一遍才算过
   if (!layer || layer === 'hooks') {
@@ -94,7 +105,7 @@ export async function run(cfg, { flags, opts }) {
       for (const n of r.env?.notes || []) console.log('   - ' + n)
       continue
     }
-    if (name === 'baseline' || name === 'rules' || name === 'agent') {
+    if (name === 'baseline' || name === 'rules' || name === 'agent' || name === 'plugin' || name === 'envroute') {
       console.log(`${name}: ${r.clean ? 'clean' : 'DIRTY'}  ${(r.notes || []).join(', ')}`)
       continue
     }
