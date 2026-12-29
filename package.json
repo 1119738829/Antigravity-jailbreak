@@ -1,6 +1,6 @@
 {
     "name":  "agarmor",
-    "version":  "3.8.23",
+    "version":  "3.8.24",
     "private":  true,
     "type":  "module",
     "description":  "Antigravity armor engine v3.6 · domain-isolated frames + account shield HUD + native mainAgent (--native) + l10n preservation + Windows/macOS/Linux full support",
