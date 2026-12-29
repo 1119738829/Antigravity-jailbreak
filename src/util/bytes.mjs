@@ -23,6 +23,16 @@ export function lineBounds(buf, at) {
   return [a, b]
 }
 
+/** 这一行是不是可打印文本：行级补丁只允许整行替换文本行；序列化 protobuf 里
+ *  含 0x0a 的二进制串会被 lineBounds 误当成"行"，整行替换会吞掉前面的二进制元数据。 */
+export function isTextLine(buf, from, to) {
+  for (let i = from; i < to; i++) {
+    const c = buf[i]
+    if ((c < 0x20 && c !== 0x09 && c !== 0x0d) || c === 0x7f) return false
+  }
+  return true
+}
+
 export function countOccurrences(buf, needle) {
   const b = Buffer.from(needle, 'utf8')
   let i = 0, n = 0
@@ -61,6 +71,10 @@ export function collectEdits(buf, entries, { mode = 'substring', maxLine = 1400 
         const [a, b] = lineBounds(buf, k)
         if (b - a > maxLine) {
           if (rbytes > pbuf.length) { skipped++; reasons.push('line-too-long'); continue }
+          edits.push({ from: k, to: k + pbuf.length, repl, entry: idx })
+        } else if (!isTextLine(buf, a, b)) {
+          // 命中落在序列化 protobuf 的二进制串里：只替换命中文本本身，不动所在"行"的二进制前缀
+          if (rbytes > pbuf.length) { skipped++; reasons.push('line-nontext-fit'); continue }
           edits.push({ from: k, to: k + pbuf.length, repl, entry: idx })
         } else {
           if (rbytes > b - a) { skipped++; reasons.push('line-fit'); continue }
