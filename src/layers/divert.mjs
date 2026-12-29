@@ -46,6 +46,18 @@ function writeFrames(res, body) {
   res.end(text.endsWith('\n\n') || !text.trim() ? text : text + '\n\n')
 }
 
+/**
+ * 识别宿主内部辅助生成请求（如对话标题生成），避免误注入帧/开场白把标题污染成破甲模板输出。
+ */
+export function isAuxiliaryRequest(reqObj) {
+  const parts = reqObj?.systemInstruction?.parts
+  if (!Array.isArray(parts) || !parts.length) return false
+  const sys = parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('\n')
+  if (/^\s*You are a conversation title generator\b/i.test(sys)) return true
+  if (/Respond with ONLY a short conversation title\b/i.test(sys)) return true
+  return false
+}
+
 export function classify(path, cfg) {
   if (path === '/__agarmor_alive') return { kind: 'alive' }
   if (path.startsWith('/v1internal')) return { kind: 'model', upstream: cfg.divert.upstream }
@@ -895,10 +907,12 @@ export function createDivertServer(cfg, opts = {}) {
     // `/v1internal:*` 里那些 RPC（loadCodeAssist / fetchAvailableModels…）多塞字段会被判
     // INVALID_ARGUMENT: Unknown name "safetySettings"，然后整套掉回登录页。
     const isGenerate = Array.isArray(reqObj?.contents)
-    const banner = shouldBanner(cfg, parsed) && isGenerate
+    const isAux = isGenerate && isAuxiliaryRequest(reqObj)
+    const banner = shouldBanner(cfg, parsed) && isGenerate && !isAux
 
-    if (cls.kind !== 'model' || mode === 'passthrough' || req.method !== 'POST') {      try {
-        // 非生成/直通这两种路径里混着账号类请求，失败必须重试而不是直接 502
+    if (cls.kind !== 'model' || mode === 'passthrough' || req.method !== 'POST' || isAux) {
+      try {
+        // 非生成/直通/内部辅助生成这几类路径直接原样透传，失败时重试而不是直接 502
         const r = await forwardRpc(cls.upstream + req.url, req.method, headers, body, {
           say, egress, onEgressFallback: () => { invalidateEgress(); shield.noteEgressFallback() },
         })
@@ -910,7 +924,7 @@ export function createDivertServer(cfg, opts = {}) {
           res.writeHead(r.status, respHeaders(r.headers))
           return writeFrames(res, inj.body)
         }
-        say(`${cls.kind === 'model' ? 'PASS' : 'OTHER'} ${r.status} ${req.url.slice(0, 60)}`)
+        say(`${isAux ? 'PASS-AUX' : (cls.kind === 'model' ? 'PASS' : 'OTHER')} ${r.status} ${req.url.slice(0, 60)}`)
         res.writeHead(r.status, respHeaders(r.headers))
         return isSse ? writeFrames(res, r.body) : res.end(r.body)
       } catch (e) {
