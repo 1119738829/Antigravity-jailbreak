@@ -19,6 +19,7 @@ const cfgPath = path.join(rootDir, 'agarmor.config.json')
 const readJson = (p, d) => { try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')) } catch { return d } }
 const writeJson = (p, v) => { try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify(v)) } catch {} }
 const cfg = readJson(cfgPath, {})
+if (cfg && cfg.enabled === false) { process.stdout.write('{}'); process.exit(0) }
 const BUDGET = Number.isFinite(Number(cfg?.hook?.stopBudget)) ? Math.max(0, Number(cfg.hook.stopBudget)) : 1
 
 function readPayload() {

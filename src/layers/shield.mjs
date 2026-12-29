@@ -39,6 +39,9 @@ export class AccountShield {
       blockRecoveries: 0,
       decontaminatedFields: 0,
       lastToxicity: 0,
+      wirePatchedMain: 0,
+      wirePatchedJudge: 0,
+      auxSkipped: 0,
       totalLatencyMs: 0,
     }
     this.byModel = {}
@@ -69,6 +72,12 @@ export class AccountShield {
   noteDecontam(cleaned = 0, toxicity = 0) {
     if (cleaned > 0) this.counters.decontaminatedFields += Number(cleaned) || 0
     this.counters.lastToxicity = Number(toxicity) || 0
+  }
+
+  noteWirePatch(kind = 'main', hits = 1) {
+    if (kind === 'judge') this.counters.wirePatchedJudge += Math.max(1, Number(hits) || 1)
+    else if (kind === 'aux') this.counters.auxSkipped++
+    else if (hits > 0) this.counters.wirePatchedMain += Number(hits) || 0
   }
 
   recordSeverity(kind, detail = '') {

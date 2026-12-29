@@ -236,7 +236,8 @@ export async function run(cfg, { flags, opts, rest }) {
     const tick = async () => {
       try {
         const st = ideStatus(cfg)
-        if (!st.local) return // asar 已还原时不再拉起代理
+        const envRoute = cfg.routing?.mode === 'env' || String(process.env.CLOUD_CODE_URL || '').includes('127.0.0.1:')
+        if (!st.local && !envRoute) return // asar 已还原且未启用 env 零改包路由时不再拉起代理
         const port = Number(cfg.divert?.port || 50100)
         // 纯 HTTP 探活：零子进程、零 netstat、彻底杜绝 Windows Terminal 每 15 秒闪窗
         const up = (await probeHttp(`http://127.0.0.1:${port}/__agarmor_alive`)).ok

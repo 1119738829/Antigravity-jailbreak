@@ -61,6 +61,7 @@ export function status(cfg, profile) {
   if (!isLocal && localAnyPort) notes.push('port-drift')
   else if (!isLocal) notes.push('points-at-google')
   if (cfg.badge?.enabled && !badged) notes.push('badge-missing')
+  else if (!cfg.badge?.enabled && badged) notes.push('badge-unwanted')
   else if (cfg.badge?.enabled && badged && !badgeMatchesWatermark(mainText, wantWm)) notes.push('watermark-drift')
   if (!hasOrig && isLocal) notes.push('missing-original-backup')
   if (asar.unpacked.length === 0) notes.push('unpacked-lost')

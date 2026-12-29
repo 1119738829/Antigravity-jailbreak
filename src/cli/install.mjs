@@ -12,13 +12,15 @@ import * as ide from '../layers/ide.mjs'
 import * as binary from '../layers/binary.mjs'
 import * as update from '../layers/update.mjs'
 import * as cli from '../layers/cli.mjs'
+import * as plugin from '../layers/plugin.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 import { readStamp, writeStamp } from '../state/stamp.mjs'
 import { ownDivertOn } from './divert.mjs'
 
-export const LAYERS = { baseline, rules, agent, hooks, ide, binary, cli, update }
+export const LAYERS = { baseline, rules, agent, hooks, plugin, ide, binary, cli, update }
 
 export function parseLayers(opts, flags = {}) {
+  if (flags['zero-patch']) return ['baseline', 'rules', 'hooks', 'plugin']
   if (flags.native) return ['baseline', 'rules', 'agent', 'hooks']
   if (flags.lite) return ['baseline', 'rules', 'hooks']
   if (!opts.layer) return ['baseline', 'rules', 'hooks', 'ide', 'binary', 'cli', 'update']

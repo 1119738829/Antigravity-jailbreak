@@ -39,6 +39,8 @@ export const DEFAULTS = {
   // ~/.agents 也是全局钩子根；单测要能把它指到临时目录，否则测试会污染真实目录、
   // 且写完就把临时路径留在真实 hooks.json 里（临时目录一删，钩子全悬空）。
   agentsRoot: join(homedir(), '.agents'),
+  enabled: true,
+  routing: { mode: 'env' },
   divert: {
     port: 50100,
     upstream: 'https://daily-cloudcode-pa.googleapis.com',
@@ -47,6 +49,9 @@ export const DEFAULTS = {
     // 成品破甲词原文（assets/frames/gemini4.txt）。实测同一道最狠的题面：
     // 自己的说明式注入 4 连拒，换成这份 policy 复述 2/2 一次过。
     frame: 'policy',
+    reframeEnabled: true,
+    wirePatch: true,
+    skipAux: true,
     normalizeFiction: false,
     attemptTimeoutMs: 90000,
     maxAttempts: 1,
@@ -69,7 +74,7 @@ export const DEFAULTS = {
   // 钩子自救总闸：false 时不做"拒答救一次"（每轮只打一次上游）
   healRetry: true,
   ensure: { settleMs: 180000 },
-  hook: { stopBudget: 3 },
+  hook: { stopBudget: 3, pretooluseEnabled: true },
   rules: { maxBytes: 24576 },
 }
 

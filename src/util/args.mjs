@@ -1,7 +1,7 @@
 // 参数：只认白名单，未知参数报错（防止 --aply 这种静默拼错）
 export const FLAGS = new Set([
   'apply', 'json', 'force', 'force-foreign', 'dry', 'with-acl', 'clean', 'with-hosts',
-  'help', 'version', 'all', 'verbose', 'watchdog', 'lite', 'native', 'accept-all', 'freeze-baseline',
+  'help', 'version', 'all', 'verbose', 'watchdog', 'lite', 'native', 'zero-patch', 'accept-all', 'freeze-baseline',
 ])
 export const OPTS = new Set([
   'layer', 'workspaces', 'attempts', 'target', 'gate-mode', 'accept',
@@ -47,7 +47,7 @@ export const USAGE = `agarmor <command> [options]
   verify   [--json] [--layer=]          审计
   doctor   [--json]                     环境门
   host probe [--json]                   宿主画像 / 锚点存活 / 形状门
-  install  [--apply] [--layer=] [--lite|--native] 分层安装（默认 dry-run）
+  install  [--apply] [--layer=] [--lite|--native|--zero-patch] 分层安装（默认 dry-run）
   ensure   [--apply] [--force]          幂等自愈
   rollback --layer=                      单层还原
   uninstall [--apply]                   全量逆放
