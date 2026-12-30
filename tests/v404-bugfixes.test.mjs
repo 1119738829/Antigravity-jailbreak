@@ -7,6 +7,7 @@ import { request as httpRequest } from 'node:http'
 import { loadConfig, listProfiles } from '../src/util/paths.mjs'
 import { loadProfile } from '../src/host/profile.mjs'
 import { collectStatus } from '../src/report/status.mjs'
+import { parseLayers } from '../src/cli/install.mjs'
 import * as verifyCli from '../src/cli/verify.mjs'
 import * as rollbackCli from '../src/cli/rollback.mjs'
 import * as pluginLayer from '../src/layers/plugin.mjs'
@@ -53,6 +54,8 @@ test('v4.0.4: Antigravity 2.43.1 profile is shipped and loadProfile loads 2.43.1
   assert.equal(prof.version, '2.43.1')
   assert.ok(prof.profile.blockReplacement?.startAnchor)
   assert.ok(Array.isArray(prof.profile.linePatches) && prof.profile.linePatches.length > 50)
+  assert.equal(baseCfg.routing?.mode, 'asar', 'default config without envroute must remain asar mode, not falsely trigger zeroPatch')
+  assert.ok(parseLayers({}, {}).includes('plugin'), 'default full install must also deploy/refresh native sidebar plugin')
 })
 
 test('v4.0.4: status and verify auto-detect routing.mode === "env" zero-patch mode without false red alarms (Issue #82)', async () => {

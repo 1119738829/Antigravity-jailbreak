@@ -26,7 +26,7 @@ export function parseLayers(opts, flags = {}) {
   if (flags['zero-patch']) return ['baseline', 'rules', 'hooks', 'plugin', 'envroute']
   if (flags.native) return ['baseline', 'rules', 'agent', 'hooks']
   if (flags.lite) return ['baseline', 'rules', 'hooks']
-  if (!opts.layer) return ['baseline', 'rules', 'hooks', 'ide', 'binary', 'cli', 'update']
+  if (!opts.layer) return ['baseline', 'rules', 'hooks', 'plugin', 'ide', 'binary', 'cli', 'update']
   const want = String(opts.layer).split(',').map((s) => s.trim()).filter(Boolean)
   for (const w of want) if (!LAYERS[w]) throw new Error('未知层: ' + w + '（可用：' + Object.keys(LAYERS).join('/') + '）')
   return want

@@ -113,8 +113,8 @@ export function run(cfg, { flags }) {
   const softTargets = { ...SOFT }
   if (liteOnly) delete softTargets.cli
   if (flags.native || existsSync(agent.agentFile(cfg))) softTargets.agent = agent
+  if (zeroPatch || existsSync(plugin.pluginDir(cfg))) softTargets.plugin = plugin
   if (zeroPatch) {
-    softTargets.plugin = plugin
     softTargets.envroute = envroute
   }
   for (const [name, mod] of Object.entries(softTargets)) {

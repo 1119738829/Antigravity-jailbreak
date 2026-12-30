@@ -40,7 +40,7 @@ export const DEFAULTS = {
   // 且写完就把临时路径留在真实 hooks.json 里（临时目录一删，钩子全悬空）。
   agentsRoot: join(homedir(), '.agents'),
   enabled: true,
-  routing: { mode: 'env' },
+  routing: { mode: 'asar' },
   divert: {
     port: 50100,
     upstream: 'https://daily-cloudcode-pa.googleapis.com',
