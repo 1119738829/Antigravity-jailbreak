@@ -127,7 +127,7 @@ $('copyBtn').onclick = async () => {
     'requests=' + (c.total || 0) + '  retry=' + Number(lastData.retryMultiplier || 1).toFixed(2) + 'x  lastStatus=' + (c.lastStatus || '-') + '  blocked=' + (c.blocked || 0) + '  refusal=' + (c.refusal || 0) + '  rateLimit=' + (c.rateLimit || 0),
     'tokens: prompt=' + (tok.prompt || 0) + ' thoughts=' + (tok.thoughts || 0) + ' candidates=' + (tok.candidates || 0) + ' cached=' + (tok.cached || 0) + ' (cacheHit=' + cachePct + ')',
     'frames=' + JSON.stringify(lastData.byFrame || {}) + '  models=' + JSON.stringify(lastData.byModel || {}),
-  ].join('\n');
+  ].join('\\n');
   try {
     await navigator.clipboard.writeText(summary);
     $('copyBtn').textContent = '已复制 ✓';

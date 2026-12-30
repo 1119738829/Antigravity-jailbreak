@@ -1,8 +1,81 @@
 <div align="center">
 
+<img src="docs/img/avatar.png" width="120" height="120" alt="Infinite Gen N · Antigravity Armor">
+
+# Infinite Gen N · Antigravity Armor (`AGArmor`)
+
+**English (Top)** · **[Step-by-Step Visual English Manual](docs/USAGE_EN.md)** · **[向下跳转至简体中文介绍](#chinese-section)** · **[中文使用教程](使用教程.md)**
+
+**A verifiable, reversible, multi-layer local runtime & proxy customization system for Antigravity IDE (`2.43.1+`) and `agy` CLI.**
+
+**Current Version: v4.0.4+ · Zero-Disk-Patch (`CLOUD_CODE_URL` + Dynamic `embed.FS` Memory Redirection) + Native Sidebar Console · Windows / macOS / Linux / `agy` CLI**
+
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="platform">
+<img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
+<img src="https://img.shields.io/badge/host-Antigravity%202.43.1%2B-orange" alt="host">
+<img src="https://img.shields.io/badge/tests-326%2F326-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
+<img src="https://img.shields.io/badge/license-Non--Commercial-lightgrey" alt="license">
+
+Origin: [OpenOrigin (O-Station)](https://openorigin.link/) · Open-Source AI Engineering Research Community
+
+### [Download Latest Release (`Releases`)](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [All Releases](https://github.com/Minglink/Antigravity-jailbreak/releases) · [Full English Visual Tutorial (`docs/USAGE_EN.md`)](docs/USAGE_EN.md)
+
+</div>
+
+---
+
+## English Overview
+
+Instead of relying on fragile prompt snippets in a user file that get overridden by hardcoded system templates or multi-turn refusal accumulation, **Infinite Gen N · Antigravity Armor (`AGArmor`)** provides an audited, reversible local runtime & proxy architecture:
+
+- **Zero-Disk-Patch Mode (`--zero-patch`, Recommended)**: Leaves `Antigravity.exe`, `language_server`, `app.asar`, digital signatures (Windows Authenticode / Apple `codesign`), and official auto-updates **100% untouched on disk**. Traffic routes via Antigravity's native `CLOUD_CODE_URL` environment variable to a local loopback proxy (`127.0.0.1:50100`) that performs in-flight template rewriting (`wirePatch`) and optional runtime Go `embed.FS` memory redirection (`memembed`).
+- **Full Multi-Layer Mode (Default)**: Equal-byte-length binary patching (gated by a live `--stamp` execution test before swap), SHA-256 content-addressed original vault (`state/host-backups/`), 4-invariant `app.asar` repacking (preserving third-party localization packs), updater freeze protection, lifecycle hooks, and `agy` CLI integration.
+- **Model-Family Smart Routing & Thinking Early-Gate**: Dynamically adapts across `Neon` / `Carbon` / `Helium` / `Hydrogen` / `Claude` (`frame: "auto"`), protects all Markdown code fences (`` ``` ``) byte-for-byte, escalates across an orthogonal 4-arm retry ladder, slims `>= 32 KB` historical tool outputs, and includes `AccountShield` rate-limit cooldown protection.
+- **Native Sidebar Control Panel**: Built-in Antigravity auxiliary sidebar UI (`无限N代`) for one-click pure-passthrough toggling, quick presets, outbound frame switching, signature verification, and live telemetry.
+
+### Visual Quick-Start Tour (English)
+
+> Need every detail, configuration option, and troubleshooting FAQ? Open the **[Complete Visual English User Manual (`docs/USAGE_EN.md`)](docs/USAGE_EN.md)**.
+
+#### Step 1 — Extract to a Writable Folder & Pick Your Launcher
+Requires **Node.js `>= 20`** (`node -v`) and **Antigravity IDE** signed in at least once. Extract to a permanent writable directory (e.g., `C:\Tools\agarmor` on Windows or `~/agarmor` on macOS/Linux; avoid `C:\Program Files` and macOS `~/Downloads`).
+
+![Step 1 — Package Layout & ASCII Launchers](docs/img/en-guide-01-files.png)
+
+- **Windows (Zero-Disk-Patch — Recommended)**: Double-click **`install-zero-patch.cmd`** (or run `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ZeroPatch`).
+- **Windows (Full Multi-Layer)**: Double-click **`install.cmd`**.
+- **macOS (`arm64` & Intel)**: Move to `~/agarmor`, run `chmod +x install.sh uninstall.sh start-proxy.sh`, then `./install.sh` (or `node bin/agarmor.mjs install --zero-patch --apply && ./start-proxy.sh`).
+- **Linux (Desktop & Headless `agy` CLI)**: Run `chmod +x install-linux.sh uninstall-linux.sh`, then `./install-linux.sh --cli-only` (headless CLI) or `./install-linux.sh` (Desktop).
+
+#### Step 2 — Automated Layer Installation & Verification
+Run `verify.cmd` or `node bin/agarmor.mjs verify` at any time to confirm every active layer is `clean` and the local proxy is listening on `127.0.0.1:50100`:
+
+![Step 2 — Terminal Installation & Verification](docs/img/en-guide-02-install-verify.png)
+
+#### Step 3 — Native Sidebar Control Panel (English UI Legend)
+Click the **`无限N代`** shield icon on Antigravity's right sidebar. Use the numbered callouts below to operate every switch (tip: turn **`首轮开场白` / First-Turn Banner** **OFF** if you want pure English replies with no 3-line Chinese header on turn 1):
+
+![Step 3 — Native Sidebar Control Panel English Guide](docs/img/en-guide-03-sidebar-panel.png)
+
+#### Step 4 — Standalone Live Telemetry HUD & Clean Uninstall
+Run `node bin/agarmor.mjs hud start` to inspect live token/frame/shield metrics at `http://127.0.0.1:50101/__agarmor_hud`. To return Antigravity to 100% factory stock state at any time, double-click **`uninstall.cmd`** (Windows), `./uninstall.sh` (macOS), `./uninstall-linux.sh` (Linux), or run `node bin/agarmor.mjs uninstall --apply`.
+
+![Step 4 — Standalone Live Telemetry HUD](docs/img/en-guide-04-telemetry-hud.png)
+
+> **License & Scope**: Permanently open-source under a strictly **Non-Commercial** license (free to use, modify, and share with attribution; commercial sale or paid bundling is prohibited — see [LICENSE](LICENSE)). For lawful software engineering, compatibility research, and authorized local testing only.
+
+---
+
+<a id="chinese-section"></a>
+
+<div align="center">
+
 <img src="docs/img/avatar.png" width="120" height="120" alt="无限N代">
 
 # 无限N代 · 反重力
+
+**[English (Back to Top)](#infinite-gen-n--antigravity-armor-agarmor)** · **[English Visual Manual](docs/USAGE_EN.md)** · **简体中文** · **[中文使用教程](使用教程.md)**
 
 **最强反重力破甲**
 
@@ -324,7 +397,7 @@ node bin/agarmor.mjs badge check|push           # 角标注入与自检
 
 ## 文档与测试
 
-[**使用教程**](使用教程.md) · [架构](docs/01-架构.md) · [用法](docs/02-用法.md) · [帧与话术](docs/03-帧与话术.md) · [排障](docs/04-排障.md) · [版本适配](docs/05-版本适配.md)
+[**使用教程**](使用教程.md) · [**English README**](README_EN.md) · [**English Usage Guide**](docs/USAGE_EN.md) · [架构](docs/01-架构.md) · [用法](docs/02-用法.md) · [帧与话术](docs/03-帧与话术.md) · [排障](docs/04-排障.md) · [版本适配](docs/05-版本适配.md)
 
 ```powershell
 node --test --test-concurrency=1 --test-force-exit "tests/*.test.mjs"   # 零依赖全量单测

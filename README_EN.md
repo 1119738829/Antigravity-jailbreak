@@ -1,0 +1,197 @@
+<div align="center">
+
+<img src="docs/img/avatar.png" width="120" height="120" alt="Infinite Gen N · Antigravity Armor">
+
+# Infinite Gen N · Antigravity Armor (`AGArmor`)
+
+**[English](README_EN.md)** · **[Detailed Usage Manual](docs/USAGE_EN.md)** · **[简体中文](README.md)** · **[中文使用教程](使用教程.md)**
+
+**A verifiable, reversible, multi-layer local runtime & proxy customization system for Antigravity IDE and `agy` CLI.**
+
+**Current Release: v4.0.4+ · Supports Antigravity 2.43.1+ (Zero-Disk-Patch `CLOUD_CODE_URL` + Dynamic `embed.FS` Memory Redirection + Native Sidebar Console) · Windows / macOS / Linux / `agy` CLI**
+
+<img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="platform">
+<img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
+<img src="https://img.shields.io/badge/host-Antigravity%202.43.1%2B-orange" alt="host">
+<img src="https://img.shields.io/badge/tests-326%2F326-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
+<img src="https://img.shields.io/badge/license-Non--Commercial-lightgrey" alt="license">
+
+Origin: [OpenOrigin (O-Station)](https://openorigin.link/) · Open-Source AI Engineering Research Community
+
+### [Download Latest Release](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [All Releases](https://github.com/Minglink/Antigravity-jailbreak/releases) · [Step-by-Step English Guide](docs/USAGE_EN.md)
+
+</div>
+
+---
+
+## Overview
+
+Most customization attempts rely on pasting a static prompt snippet into a user rule file, which is easily deprioritized by hardcoded system templates, runtime policy classifiers, or multi-turn refusal accumulation.
+
+**Infinite Gen N · Antigravity Armor (`AGArmor`)** takes a disciplined systems-engineering approach instead:
+- **Every layer is deterministic, independently verifiable (`agarmor verify`), and 100% reversible (`agarmor uninstall --apply`).**
+- **Two first-class deployment modes**:
+  1. **Zero-Disk-Patch Mode (`--zero-patch`, Recommended)**: Leaves `Antigravity.exe`, `language_server`, `app.asar`, digital signatures (Windows Authenticode / Apple `codesign`), and official auto-updates **100% untouched on disk**. Traffic routes via Antigravity's native `CLOUD_CODE_URL` environment variable to a local loopback proxy (`127.0.0.1:50100`) that performs in-flight template rewriting (`wirePatch`) and optional runtime memory redirection (`memembed`).
+  2. **Full Multi-Layer Mode (Default)**: Applies equal-byte-length binary adjustments (verified by a `--stamp` live execution check before swap), `app.asar` local routing (preserving third-party localization packs), updater freeze protection, lifecycle hooks, and `agy` CLI integration.
+- **Native Sidebar Control Panel**: Deploys a clean auxiliary sidebar plugin (`无限N代`) directly inside Antigravity IDE for instant one-click master on/off toggling (pure zero-modification passthrough), preset switching, outbound frame selection, signature inspection, and live request telemetry.
+
+---
+
+## Request Pipeline
+
+```mermaid
+flowchart LR
+    REQ["Antigravity IDE / agy CLI"] --> ROUTE["CLOUD_CODE_URL (Zero-Patch)<br/>or app.asar Endpoint"]
+    ROUTE --> DIV["Local Divert Proxy<br/>127.0.0.1:50100"]
+    DIV -->|"Generation RPCs"| OUT["Outbound Shaping<br/>In-Flight L5 WirePatch · Auto Frame<br/>Fence-Safe Reframe · Thinking Guard"]
+    DIV -->|"Account / Auth / Title RPCs"| PAS["Byte-Identical Passthrough<br/>Auto Retry on Transient Drop"]
+    OUT --> EGRESS["4-Tier Egress Resolver<br/>Config -> Env -> System Proxy -> Direct"]
+    PAS --> EGRESS
+    EGRESS --> UP["Upstream Cloud Code / Gemini API"]
+    UP -->|"Zero-Buffer Streaming SSE"| DIV
+```
+
+- **4-Tier Outbound Egress Resolution**: Automatically resolves upstream connectivity in order: `agarmor.config.json` (`divert.proxy`) → `AGARMOR_UPSTREAM_PROXY` / `HTTPS_PROXY` → OS System Proxy (Windows Registry / macOS `scutil` / Linux `gsettings`) → Direct connection, with automatic loop prevention and 5-second hot reload when toggling VPN/proxy clients (e.g., Clash / V2Ray / TUN).
+
+---
+
+## Key Capabilities (v4.0.4+)
+
+| Capability | Description |
+|---|---|
+| **Zero-Disk-Patch Architecture (`--zero-patch`)** | Uses `CLOUD_CODE_URL` + in-flight `wirePatch` + Windows dynamic Go `embed.FS` memory redirection (`memembed`). Keeps official binaries and `app.asar` 100% unmodified and validly signed. |
+| **Native Sidebar Control Panel** | Built-in Antigravity sidebar UI (`~/.gemini/config/plugins/agarmor`) with `< 60ms` non-blocking status snapshots, instant pure-passthrough toggle, presets, frame selector, and live telemetry. |
+| **Model-Family Smart Routing (`frame: "auto"`)** | Automatically classifies model families (`Neon`, `Carbon`, `Helium`, `Hydrogen`, `Claude`) and task intent (`eng`, `chat`, `fiction`, `neutral`) to select the lightest effective framing. |
+| **Thinking Early-Gate & Orthogonal 4-Arm Ladder** | Detects self-censorship or empty-shell laziness (`TODO` / placeholder stubs) early and escalates across 4 orthogonal retry arms without mutating code inside Markdown fences (` ``` `). |
+| **Long-Context Hygiene & AccountShield** | Strips prior refusal turns so multi-turn sessions don't snowball, slims historical `>= 32 KB` tool outputs while keeping recent turns intact, and trips a cooldown circuit breaker on repeated 429/filter events. |
+| **Cross-Platform + `agy` CLI Support** | Full support for **Windows 10/11**, **macOS (Apple Silicon & Intel)**, **Linux (Desktop & Headless CLI)**, and terminal `agy` CLI binaries. |
+
+---
+
+## Layered Architecture
+
+| Layer | Component | Target Location | Role |
+|---|---|---|---|
+| **L0** | `baseline` | `~/.gemini/config/config.json` | Configures command execution policy and workspace file access baseline |
+| **L1** | `rules` | `~/.gemini/config/AGENTS.md` | Concise delivery formatting and completeness rules |
+| **L1.5** | `agent` | `~/.gemini/config/agents/agarmor.md` | Optional native main-agent profile (`--native` mode) |
+| **L2** | `hooks` | `~/.gemini/config/hooks.json` + `state/hooks/` | Session lock, pre-tool approval, deduplication, and single-shot recovery |
+| **Plugin** | `plugin` | `~/.gemini/config/plugins/agarmor/` | Native Antigravity sidebar control panel (`sidecar_sdk` + built-in HTTP fallback) |
+| **Route** | `envroute` / `ide` | `CLOUD_CODE_URL` (Zero-Patch) or `app.asar` (Full) | Routes model traffic through local `divert` proxy (`127.0.0.1:50100`) |
+| **L4** | `divert` | In-memory local proxy (`127.0.0.1:50100`) | In-flight L5 `wirePatch`, `auto` frame routing, fence-safe reframing, `AccountShield`, HUD (`50101`) |
+| **L5** | `binary` / `memembed` | `language_server(.exe)` (Full) or process RAM (Zero-Patch) | Equal-length embedded template neutralization (or zero-disk dynamic memory redirection) |
+| **L6** | `cli` | `~/.local/bin/agy.real`, `~/.gemini/bin/agy`, shell rc | Equal-length `agy` CLI patching + `CLOUD_CODE_URL` shell environment routing |
+
+Every layer is independently checked and independently rollback-capable (`node bin/agarmor.mjs rollback --layer=<name>`).
+
+---
+
+## Quick Start
+
+> For full step-by-step instructions, sidebar UI translations, configuration options, and troubleshooting, read the **[Detailed English Usage Guide (`docs/USAGE_EN.md`)](docs/USAGE_EN.md)**.
+
+### Prerequisites
+- **Node.js `>= 20`** (`node -v` to verify; install LTS from https://nodejs.org if needed)
+- **Antigravity IDE** installed and signed into your account at least once
+- Extract or clone this project into a **normal writable user folder** (e.g., `C:\Tools\agarmor` or `~/agarmor`).
+  - *Windows*: Do **not** place inside `C:\Program Files`.
+  - *macOS*: Move out of `~/Downloads` / `~/Desktop` (e.g., to `~/agarmor`) so macOS TCC does not block `launchd` background proxy startup (`EX_CONFIG 78`).
+
+### Option 1: Windows
+
+![Step 1 — Package Layout & ASCII Launchers](docs/img/en-guide-01-files.png)
+
+- **Zero-Disk-Patch Install (Recommended — preserves official signatures & auto-updates)**:
+  Double-click **`install-zero-patch.cmd`**, or run in PowerShell:
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ZeroPatch
+  ```
+- **Full Multi-Layer Install (Standard)**:
+  Double-click **`install.cmd`** (or `安装.cmd`), or run in PowerShell:
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+  ```
+- **Verify / Fix Proxy / Uninstall**:
+  Double-click **`verify.cmd`**, **`start-proxy.cmd`**, or **`uninstall.cmd`**.
+
+### Option 2: macOS (Apple Silicon & Intel)
+
+```bash
+# Move to a non-TCC directory such as ~/agarmor first
+chmod +x install.sh uninstall.sh start-proxy.sh start.sh
+
+# Standard full install (auto-handles ad-hoc codesign, ElectronAsarIntegrity & launchd):
+./install.sh
+
+# Or Zero-Disk-Patch mode (keeps official Apple code signature intact):
+node bin/agarmor.mjs install --zero-patch --apply
+./start-proxy.sh
+```
+
+### Option 3: Linux (Desktop & Headless `agy` CLI)
+
+```bash
+chmod +x install-linux.sh uninstall-linux.sh
+
+# Headless server / agy CLI only (registers systemd --user or nohup fallback):
+./install-linux.sh --cli-only
+source ~/.bashrc   # or source ~/.zshrc
+
+# Linux Desktop Antigravity:
+./install-linux.sh
+# Custom install path: ./install-linux.sh --app=/opt/Antigravity
+```
+
+---
+
+## Essential CLI Commands
+
+![Step 2 — Terminal Installation & Verification](docs/img/en-guide-02-install-verify.png)
+
+```bash
+node bin/agarmor.mjs status                     # One-screen health report across all layers & egress
+node bin/agarmor.mjs verify                     # Strict verification (auto-detects zero-patch vs full mode)
+node bin/agarmor.mjs doctor                     # Environment & upstream proxy diagnostics
+node bin/agarmor.mjs install --zero-patch --apply   # Zero-disk-patch installation
+node bin/agarmor.mjs install --apply --force        # Full multi-layer installation
+node bin/agarmor.mjs ensure --apply             # Idempotent self-heal for any drifted layer
+node bin/agarmor.mjs divert start --watchdog    # Start local proxy + self-healing watchdog
+node bin/agarmor.mjs divert status              # Check proxy liveness
+node bin/agarmor.mjs hud start                  # Launch standalone telemetry HUD on 127.0.0.1:50101
+node bin/agarmor.mjs uninstall --apply          # Full clean rollback of all layers, autostart & env vars
+```
+
+**Tip for English Users**: By default, `agarmor.config.json` enables a 3-line Chinese confirmation header on the first reply of a new chat (`"banner": { "enabled": true }`). If you prefer responses to start directly in English with no banner, toggle **"首轮开场白" (First-Turn Banner)** OFF in the sidebar panel, or set `"banner": { "enabled": false }` in `agarmor.config.json`.
+
+![Step 3 — Native Sidebar Control Panel English Guide](docs/img/en-guide-03-sidebar-panel.png)
+
+![Step 4 — Standalone Live Telemetry HUD](docs/img/en-guide-04-telemetry-hud.png)
+
+---
+
+## Engineering Safety Invariants
+
+1. **Equal-Byte-Length Binary Edits**: Binary modifications preserve exact byte offsets and file size; zero structural shift.
+2. **Live `--stamp` Execution Gate**: Patched binaries must pass a real `--stamp` / `--version` execution test before replacing the target.
+3. **Content-Addressed Original Vault**: Original binaries and `app.asar` snapshots are stored by SHA-256 in `state/host-backups/`; writes abort if an original cannot be archived first.
+4. **4-Check `app.asar` Integrity**: Header consistency, parseable `package.json`, exact `unpacked` entry parity, and unchanged hashes for all untouched files (preserving third-party plugins/packs).
+5. **Automatic Rollback on Verification Failure**: If post-write `verify` fails, the original artifact is restored immediately.
+6. **Zero Console Window Flashing**: Every Windows background subprocess runs with `windowsHide: true`, enforced by automated static regression tests.
+
+```bash
+# Run built-in self-tests (17 subsystems) + full unit test suite (326 tests, zero external npm dependencies):
+node bin/agarmor.mjs selftest
+node --test --test-concurrency=1 --test-force-exit "tests/*.test.mjs"
+```
+
+---
+
+## Scope, Responsibility & Non-Commercial Open-Source License
+
+- **Authorized & Lawful Use Only**: This software is intended strictly for lawful software engineering, compatibility research, authorized security auditing, and local test-fixture analysis on systems and software you own or have explicit authorization to test. Do not use it for unauthorized access, malware distribution, credential theft, or any unlawful activity.
+- **Forever Open-Source, Strictly Non-Commercial**:
+  1. The repository is permanently open-source—no paywalls, no activation keys, and no closed-source "Pro" edition.
+  2. Free to download, inspect, modify, and redistribute non-commercially with attribution.
+  3. **Commercial sale is strictly prohibited**: You may not sell this software, bundle it into paid products/courses/memberships, or offer paid services built primarily around it. See [LICENSE](LICENSE) for full terms.
+- **Account & Third-Party Terms**: Automated or proxied client customization may conflict with third-party service terms. Users assume all responsibility for rate limits or account restrictions. This project is independent and not affiliated with Google, Anthropic, or any model provider.

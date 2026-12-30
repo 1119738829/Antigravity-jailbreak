@@ -23,6 +23,7 @@ import {
   FallbackSidecarApp,
 } from '../assets/plugin/sidecars/agarmor_panel/server.mjs'
 import { createPanelHtml, PANEL_VERSION } from '../assets/plugin/sidecars/agarmor_panel/ui.mjs'
+import { renderHudHtml } from '../src/hud/server.mjs'
 
 const baseCfg = loadConfig()
 
@@ -120,6 +121,11 @@ test('v4.0.4: sidebar plugin kit_bridge supports chat frame, preserves badge.ena
   assert.ok(PANEL_VERSION >= 6)
   assert.ok(html.includes('data-frame="chat"'), 'UI HTML must expose chat frame button')
   assert.ok(!html.includes("'v3.6 零改包'"), 'UI HTML must not hardcode stale v3.6 version tag')
+
+  const hudHtml = renderHudHtml()
+  const hudScript = hudHtml.match(/<script>([\s\S]*)<\/script>/)?.[1] || ''
+  assert.ok(hudScript.length > 200)
+  new Function(hudScript)
 
   const tmp = mkdtempSync(join(tmpdir(), 'agarmor-v404-kit-'))
   try {
