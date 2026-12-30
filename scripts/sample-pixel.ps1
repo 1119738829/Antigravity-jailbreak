@@ -1,4 +1,4 @@
-param([string]$Png, [double]$X, [double]$Y, [int]$Radius = 6)
+﻿param([string]$Png, [double]$X, [double]$Y, [int]$Radius = 6)
 Add-Type -AssemblyName System.Drawing
 $img = [System.Drawing.Image]::FromFile($Png)
 $bmp = New-Object System.Drawing.Bitmap $img

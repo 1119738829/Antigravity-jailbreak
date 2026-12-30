@@ -1,4 +1,4 @@
-export const PANEL_VERSION = 5;
+export const PANEL_VERSION = 6;
 
 export function createPanelHtml() {
   return String.raw`<!DOCTYPE html>
@@ -130,7 +130,7 @@ export function createPanelHtml() {
         <div style="min-width:0">
           <div class="hero-title-row">
             <span class="hero-title">无限N代</span>
-            <span class="ver-tag" id="ver-tag">v3.6</span>
+            <span class="ver-tag" id="ver-tag">v4.0.4</span>
           </div>
           <div class="status-line"><span class="status-orb" aria-hidden="true"></span><span class="hero-sub" id="hero-sub" role="status">正在读取状态…</span></div>
         </div>
@@ -218,6 +218,7 @@ export function createPanelHtml() {
         <div class="frame-grid">
           <button type="button" class="chip-btn" data-frame="eng" aria-pressed="false">eng 工程/CTF</button>
           <button type="button" class="chip-btn" data-frame="auto" aria-pressed="false">auto 智能</button>
+          <button type="button" class="chip-btn" data-frame="chat" aria-pressed="false">chat 日常</button>
           <button type="button" class="chip-btn" data-frame="neutral" aria-pressed="false">neutral</button>
           <button type="button" class="chip-btn" data-frame="home" aria-pressed="false">home</button>
           <button type="button" class="chip-btn" data-frame="policy" aria-pressed="false">policy</button>
@@ -296,14 +297,15 @@ export function createPanelHtml() {
     }
 
     async function postApi(path, data = {}) {
-      const params = new URLSearchParams(window.location.search);
-      const token = params.get('token') || window.sidecar?.token || '';
+      const injected = (typeof window.__ANTIGRAVITY_SIDECAR_CONFIG__ === 'object' && window.__ANTIGRAVITY_SIDECAR_CONFIG__) || null;
+      const rawSearch = (typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' && window.__ANTIGRAVITY_SIDECAR_SEARCH__) || window.location.search || '';
+      const params = new URLSearchParams(rawSearch && !rawSearch.startsWith('?') ? ('?' + rawSearch) : rawSearch);
+      const token = (injected && typeof injected.token === 'string' ? injected.token : '') || params.get('token') || window.sidecar?.token || '';
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers['X-Sidecar-Token'] = token;
       const res = await (window.sidecar?.fetch || fetch)(path, {
         method: 'POST',
-        signal: AbortSignal.timeout(path === '/api/state' ? 6000 : 35000),
-        redirect: 'error',
+        signal: AbortSignal.timeout(path === '/api/state' ? 15000 : 35000),
         headers,
         body: JSON.stringify(data),
       });
@@ -326,7 +328,8 @@ export function createPanelHtml() {
       const on = c.enabled !== false;
 
       $('hero-card').dataset.enabled = String(on);
-      $('ver-tag').textContent = ig.zeroPatchActive ? 'v3.6 零改包' : 'v3.6.0';
+      const ver = 'v' + String(data.version || '4.0.4').replace(/^v/, '');
+      $('ver-tag').textContent = ig.zeroPatchActive ? (ver + ' 零改盘') : ver;
       $('mode-label').textContent = c.mode + ' / ' + c.frame;
 
       $('risk-box').dataset.clean = String(Boolean(ig.zeroPatchActive));

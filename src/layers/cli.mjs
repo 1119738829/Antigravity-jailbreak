@@ -170,7 +170,7 @@ export function stampCheck(binPath, { timeoutMs = 20000 } = {}) {
   }
   try {
     const out = execFileSync(target, ['--version'], {
-      encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8', timeout: timeoutMs, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: '1' },
     })
     const line = String(out || '').trim().split('\n')[0]
@@ -189,20 +189,23 @@ export function status(cfg, { profile = null } = {}) {
   let pending = 0
   const targets = cliTargets()
   if (!targets.length) return { layer: 'cli', pending: 0, notes: ['no-agy-binary'], targets: 0, env: envStatus(cfg) }
-  const baseProf = profile || loadProfile(cfg).profile
+  const baseProf = profile || loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false }).profile
+  const env = envStatus(cfg)
   for (const p of targets) {
-    let prof = baseProf
-    if (!prof) {
-      try { prof = pickProfile(cfg, readFileSync(p)).profile } catch {}
-    }
-    if (!prof) { pending++; notes.push('no-profile ' + p); continue }
+    let buf
+    try { buf = readFileSync(p) } catch { pending++; notes.push('unreadable ' + p); continue }
+    const picked = pickProfile(cfg, buf)
+    const prof = (picked.ok && picked.coverage >= 0.9 ? picked.profile : null) || baseProf || picked.profile
+    if (!prof) { if (env.pending) { pending++; notes.push('no-profile ' + p) }; continue }
     let v
-    try { v = verifyBinary(cfg, prof, { path: p }) } catch (e) { pending++; notes.push('unreadable ' + p); continue }
-    if (!v.armored) { pending++; notes.push('not-armored ' + p) }
+    try { v = verifyBinary(cfg, prof, { path: p, planned: planEdits(buf, prof) }) } catch { pending++; notes.push('unreadable ' + p); continue }
+    if (!v.armored) {
+      // 未打二进制补丁的旧版/独立版 agy：只要 shell env (CLOUD_CODE_URL) 已就绪则不强判阻塞
+      if (env.pending) { pending++; notes.push('not-armored ' + p) }
+    }
     else if (!v.clean) { pending++; notes.push('residual:' + (v.reasons || []).slice(0, 2).join(',') + ' ' + p) }
     else if (!originalKeyFor(cfg, p)) { pending++; notes.push('no-original ' + p) }
   }
-  const env = envStatus(cfg)
   pending += env.pending
   notes.push(...env.notes)
   return { layer: 'cli', pending, notes, targets: targets.length, env }
@@ -211,18 +214,22 @@ export function status(cfg, { profile = null } = {}) {
 export function install(cfg, { apply = false, profile = null } = {}) {
   const targets = cliTargets()
   if (!targets.length) { log.info('cli: 未检测到 agy CLI 二进制，跳过'); return { changed: false, targets: 0 } }
-  const baseProf = profile || loadProfile(cfg).profile
+  const baseProf = profile || loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false }).profile
   const marker = baseProf?.binary?.marker || OWN_MARKER_DEFAULT
   let changed = false
   for (const file of targets) {
     let buf = readFileSync(file)
-    const activeProf = baseProf || pickProfile(cfg, buf).profile
-    if (!activeProf) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（no-profile）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
-    let v = verifyBinary(cfg, activeProf, { path: file })
+    const picked = pickProfile(cfg, buf)
+    const activeProf = (picked.ok && picked.coverage >= 0.9 ? picked.profile : null) || baseProf || picked.profile
+    if (!activeProf) {
+      log.warn('cli: ' + file + ' 版本与宿主画像差异较大，保持原版二进制并仅配置 CLOUD_CODE_URL 改道')
+      continue
+    }
+    let v = verifyBinary(cfg, activeProf, { path: file, planned: planEdits(buf, activeProf) })
     if (v.armored && v.clean) {
       if (!originalKeyFor(cfg, file)) {
-        log.warn('cli: ' + file + ' 已装甲但原件库缺原件，跳过（先回滚或补原件）')
-        return { changed, reason: 'no-original', targets: targets.length }
+        log.warn('cli: ' + file + ' 已装甲但原件库缺原件，跳过')
+        continue
       }
       log.info('cli: already armored & clean (noop) ' + file)
       continue
@@ -233,17 +240,18 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     if (v.armored && !v.clean) {
       log.warn('cli: 已装甲但有残留，先还原原件再重打 ' + file)
       const orig = origKey ? getOriginal(cfg, origKey) : null
-      if (!orig) { log.error('cli: 找不到原件，先 rollback --layer=cli'); return { changed, reason: 'no-original', targets: targets.length } }
+      if (!orig) { log.warn('cli: 找不到原件，跳过 ' + file); continue }
       if (apply) { atomicWrite(file, orig.buf); buf = orig.buf; v = verifyBinary(cfg, activeProf, { path: file }) } else buf = orig.buf
     }
 
-    const pk = activeProf ? { ok: true, profile: activeProf, version: activeProf.hostVersion || 'given', plan: planEdits(buf, activeProf), coverage: 1 } : pickProfile(cfg, buf)
-    if (!pk.ok) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（' + pk.error + '）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
+    const pk = (picked.ok && picked.profile === activeProf)
+      ? picked
+      : { ok: true, profile: activeProf, version: activeProf.hostVersion || 'given', plan: planEdits(buf, activeProf), coverage: 1 }
     const prof = pk.profile
     const plan = pk.plan
     if (!plan.total || plan.accomplished / plan.total < 0.9) {
-      log.error('cli: 锚点覆盖不足 ' + plan.accomplished + '/' + plan.total + ' ' + file)
-      return { changed, reason: 'anchor-coverage', targets: targets.length }
+      log.warn('cli: agy 锚点覆盖不足 (' + plan.accomplished + '/' + plan.total + ')，保持原版二进制并仅配置 CLOUD_CODE_URL 改道: ' + file)
+      continue
     }
 
     const gd = guidelineEdits(buf)
@@ -254,7 +262,7 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     plan.report.overlapsClipped += merged.clipped
     log.info(`cli: ${file}  profile=${pk.version}  锚点=${plan.accomplished}/${plan.total}  block=${plan.report.block.ok ? 'fit ' + plan.report.block.span + 'B' : plan.report.block.why}`)
     log.info(`cli: 条文 句=${gd.edits.length} 改名=${rn.edits.length} 句级=${plan.report.sentences} 固定串=${plan.report.fixed} 行级=${plan.report.line} 合计=${plan.edits.length}`)
-    if (!plan.edits.length) { log.error('cli: 没有可打的编辑 ' + file); return { changed, reason: 'no-edits', targets: targets.length } }
+    if (!plan.edits.length) { log.warn('cli: 没有可打的编辑，跳过 ' + file); continue }
     if (!apply) { log.warn('cli: dry-run（待补丁 ' + plan.edits.length + ' 处）'); continue }
 
     const { out, applied, unfit } = applyEdits(buf, plan.edits)
@@ -262,7 +270,7 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     const gdScan = scanGuidelines(out)
     if (!gdScan.clean) log.warn('cli: 条文残留 ' + JSON.stringify(gdScan.sentencesLeft))
     const d = diffRanges(buf, out)
-    if (!d.sameLength) { log.error('cli: 长度变了（等长不变式破了）'); return { changed, reason: 'length-changed', targets: targets.length } }
+    if (!d.sameLength) { log.warn('cli: 长度变了，跳过替换 ' + file); continue }
     const outside = changesWithin(d, plan.edits)
     if (outside.length) log.warn('cli: 改了计划外区间 ' + outside.length + ' 处')
 
@@ -271,9 +279,9 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     chmodSync(tmp, 0o755)
     const st = stampCheck(tmp)
     if (!st.ok) {
-      log.error('cli: --version 自检失败，不替换 ' + file + '：' + st.err)
+      log.warn('cli: --version 自检未过，保持原版二进制并仅配置 CLOUD_CODE_URL 改道 ' + file + '：' + st.err)
       try { rmSync(tmp, { force: true }) } catch {}
-      return { changed, reason: 'stamp-failed', targets: targets.length }
+      continue
     }
     log.ok('cli: --version 自检通过（' + st.out + '）')
 
@@ -285,15 +293,19 @@ export function install(cfg, { apply = false, profile = null } = {}) {
     try { renameSync(tmp, file) } catch {
       try { writeFileSync(file, out); rmSync(tmp, { force: true }); how = 'copied' } catch { how = 'locked' }
     }
-    if (how === 'locked') { log.error('cli: 写不进去 ' + file); return { changed, reason: 'locked', targets: targets.length } }
+    if (how === 'locked') {
+      try { rmSync(tmp, { force: true }) } catch {}
+      log.warn('cli: agy 正在运行无法写入，保持原版二进制并仅配置 CLOUD_CODE_URL 改道 ' + file)
+      continue
+    }
     log.ok(`cli: 已写入（${how}），${applied} 处 / ${d.bytes} 字节 ` + file)
 
-    const vv = verifyBinary(cfg, prof, { path: file })
+    const vv = verifyBinary(cfg, prof, { path: file, planned: plan })
     if (!vv.clean) {
-      log.error('cli: verify 不过 —— 自动还原。' + vv.reasons.join(', '))
+      log.warn('cli: agy 二进制与当前画像存在细微差异（' + vv.reasons.join(', ') + '），已自动还原原版并仅通过 CLOUD_CODE_URL 接管')
       const orig = origKey ? getOriginal(cfg, origKey) : null
-      if (orig) { atomicWrite(file, orig.buf); chmodSync(file, 0o755); if (IS_MAC) adhocSignFile(file); log.warn('cli: 已回滚到原件') }
-      return { changed, reason: 'verify-failed', reasons: vv.reasons, targets: targets.length }
+      if (orig) { atomicWrite(file, orig.buf); chmodSync(file, 0o755); if (IS_MAC) adhocSignFile(file) }
+      continue
     }
     if (IS_MAC) adhocSignFile(file)
     changed = true
@@ -322,17 +334,18 @@ export function rollback(cfg, profile = null) {
 export function verify(cfg, profile = null) {
   const targets = cliTargets()
   if (!targets.length) return { clean: true, targets: 0, env: { pending: 0, notes: [] }, rows: [] }
-  const baseProf = profile || loadProfile(cfg).profile
-  const rows = targets.map((file) => {
-    let prof = baseProf
-    if (!prof) {
-      try { prof = pickProfile(cfg, readFileSync(file)).profile } catch {}
-    }
-    if (!prof) return { file, clean: false, armored: false, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: ['no-profile'] }
-    const v = verifyBinary(cfg, prof, { path: file })
-    return { file, clean: v.clean, armored: v.armored, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: v.reasons }
-  })
+  const baseProf = profile || loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false }).profile
   const env = envStatus(cfg)
-  const clean = rows.every((r) => r.clean && r.hasOrig && r.armored) && env.pending === 0
+  const rows = targets.map((file) => {
+    let buf
+    try { buf = readFileSync(file) } catch { return { file, clean: false, armored: false, hasOrig: false, reasons: ['unreadable'] } }
+    const picked = pickProfile(cfg, buf)
+    const prof = (picked.ok && picked.coverage >= 0.9 ? picked.profile : null) || baseProf || picked.profile
+    if (!prof) return { file, clean: env.pending === 0, armored: false, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: env.pending ? ['no-profile'] : [] }
+    const v = verifyBinary(cfg, prof, { path: file, planned: planEdits(buf, prof) })
+    const rowClean = v.armored ? (v.clean && Boolean(originalKeyFor(cfg, file))) : (env.pending === 0)
+    return { file, clean: rowClean, armored: v.armored, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: rowClean ? [] : v.reasons }
+  })
+  const clean = rows.every((r) => r.clean) && env.pending === 0
   return { clean, targets: targets.length, rows, env, reasons: rows.flatMap((r) => r.reasons) }
 }

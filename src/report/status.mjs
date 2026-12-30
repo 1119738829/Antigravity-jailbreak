@@ -54,9 +54,10 @@ export function collectStatus(cfg) {
   if (!cfg.hostRoot) red('host-not-found')
   if (!existsSync(cfg.binaryPath || '')) red('binary-missing')
 
-  const prof = loadProfile(cfg)
-  out.profile = { version: prof.version || info.version, present: prof.ok, error: prof.error }
-  if (!prof.ok) red('no-profile', prof.error)
+  const isZeroPatch = cfg?.routing?.mode === 'env'
+  const prof = loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false })
+  out.profile = { version: prof.version || info.version, present: prof.ok, adaptedFrom: prof.adaptedFrom || null, error: prof.error }
+  if (!prof.ok && !isZeroPatch) red('no-profile', prof.error)
 
   if (prof.ok && existsSync(cfg.binaryPath)) {
     const buf = readFileSync(cfg.binaryPath)
@@ -118,18 +119,18 @@ export function collectStatus(cfg) {
 
   const stamp = readStamp(cfg)
   out.layers.stamp = stamp && Object.keys(stamp.layers || {}).length ? { at: stamp.at, layers: Object.keys(stamp.layers) } : null
-  if (out.layers.stamp && prof.ok && out.layers.binary && !out.layers.binary.armored) red('stampDrift')
+  if (!isZeroPatch && out.layers.stamp && prof.ok && out.layers.binary && !out.layers.binary.armored) red('stampDrift')
 
   const coat = remainingMs(cfg)
   if (coat > 0) red('cooling', Math.ceil(coat / 1000) + 's')
 
   // 致命组合：asar 已指向本地但代理没起 —— IDE 会报账号错误
-  if (out.layers.ide?.local && !listening(cfg.divert?.port ?? 50100).listening) {
-    red('divertDown', 'asar 指向 127.0.0.1:' + (cfg.divert?.port ?? 50100) + ' 但代理没起')
+  if ((out.layers.ide?.local || isZeroPatch) && !listening(cfg.divert?.port ?? 50100).listening) {
+    red('divertDown', (isZeroPatch ? 'CLOUD_CODE_URL' : 'asar') + ' 指向 127.0.0.1:' + (cfg.divert?.port ?? 50100) + ' 但代理没起')
   }
 
   out.processes = { app: processRunning('Antigravity.exe').running, ls: processRunning('language_server.exe').running }
-  if (out.processes.app) red('appRunning')
+  if (out.processes.app && !isZeroPatch) red('appRunning')
 
   // L0 / L1 只读体检
   try { out.layers.baseline = baseline.status(cfg) } catch { out.layers.baseline = { pending: 0 } }
@@ -137,13 +138,16 @@ export function collectStatus(cfg) {
   try { out.layers.agent = agent.status(cfg) } catch { out.layers.agent = { pending: 0, notes: ['missing'] } }
   if (out.layers.baseline.pending) red('baselinePending', (out.layers.baseline.notes || []).join(','))
   if (out.layers.rules.pending) red('rulesPending', (out.layers.rules.notes || []).join(','))
-  // L6 agy CLI 层
-  try { out.layers.cli = cli.status(cfg, {}) } catch (e) { out.layers.cli = { pending: 1, notes: ['error:' + e.message], targets: 0 } }
-  if (out.layers.cli.pending) red('cliPending', (out.layers.cli.notes || []).slice(0, 2).join(','))
-  // 更新器冻结状态
+  // L6 agy CLI 层（零改盘模式跳过）
+  if (!isZeroPatch) {
+    try { out.layers.cli = cli.status(cfg, {}) } catch (e) { out.layers.cli = { pending: 1, notes: ['error:' + e.message], targets: 0 } }
+    if (out.layers.cli.pending) red('cliPending', (out.layers.cli.notes || []).slice(0, 2).join(','))
+  }
+  // 更新器冻结状态（零改盘模式保留官方自动更新，不判红）
   try { out.layers.update = updateStatus(cfg) } catch { out.layers.update = { pending: 0, notes: ['error'] } }
-  if (out.layers.update.notes?.includes('should-freeze')) red('updateUnfrozen')
+  if (!isZeroPatch && out.layers.update.notes?.includes('should-freeze')) red('updateUnfrozen')
   if (out.layers.update.notes?.includes('missing-pristine') && out.layers.update.frozen) red('updateNoPristine')
+  out.zeroPatch = isZeroPatch
 
   // BYOK：开了就是另一条链路，不判红只给代价
   try {
@@ -163,8 +167,8 @@ export function collectStatus(cfg) {
 
 export function statusLines(s) {
   const L = []
-  L.push(`宿主      ${s.host.root || '(未找到)'}  版本=${s.host.version || '?'}`)
-  L.push(`画像      ${s.profile.present ? '已加载 ' + s.profile.version : '缺失 (' + s.profile.error + ')'}`)
+  L.push(`宿主      ${s.host.root || '(未找到)'}  版本=${s.host.version || '?'}${s.zeroPatch ? '  [零改盘模式]' : ''}`)
+  L.push(`画像      ${s.profile.present ? '已加载 ' + s.profile.version + (s.profile.adaptedFrom ? ' (自动适配自 ' + s.profile.adaptedFrom + ')' : '') : '缺失 (' + s.profile.error + ')'}`)
   const b = s.layers.binary
   L.push(`binary    ${b ? (b.armored ? 'ARMORED' : 'not armored') + `  ${b.shape}  可覆盖锚点=${b.residual}/${b.total}` : '(未检查)'}`)
   const i = s.layers.ide

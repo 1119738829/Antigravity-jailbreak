@@ -1,4 +1,4 @@
-param([string]$Out = "$env:TEMP\agy-shot.png")
+﻿param([string]$Out = "$env:TEMP\agy-shot.png")
 Add-Type -AssemblyName System.Drawing
 Add-Type @"
 using System;

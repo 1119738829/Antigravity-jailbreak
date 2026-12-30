@@ -14,8 +14,8 @@ export const HOOKS_JSON_PATH = join(GEMINI_HOME, 'config', 'hooks.json');
 export const ARMOR_RULE_MARKER = '<!-- agarmor v1 -->';
 const BADGE_MARK = '/* agarmor-badge v17 */';
 
-const ALLOWED_MODES = new Set(['inject', 'guard', 'passthrough']);
-const ALLOWED_FRAMES = new Set(['home', 'auto', 'policy', 'eng', 'fiction', 'neutral', 'protocol', 'note']);
+export const ALLOWED_MODES = new Set(['inject', 'guard', 'passthrough']);
+export const ALLOWED_FRAMES = new Set(['home', 'auto', 'policy', 'eng', 'fiction', 'neutral', 'protocol', 'note', 'chat']);
 
 function readJsonSafe(filePath, fallback = null) {
   try {
@@ -54,6 +54,15 @@ function atomicWriteUtf8(filePath, text) {
   }
 }
 
+export function readKitVersion(kitDir) {
+  if (kitDir) {
+    const pkg = readJsonSafe(join(kitDir, 'package.json'), null);
+    if (pkg?.version) return String(pkg.version);
+  }
+  const panelPkg = readJsonSafe(join(HERE, 'package.json'), null);
+  return String(panelPkg?.version || '4.0.4');
+}
+
 export function readKitConfig(kitDir = resolveKitDir()) {
   const cfgPath = kitDir ? join(kitDir, 'agarmor.config.json') : '';
   const raw = cfgPath ? (readJsonSafe(cfgPath, {}) || {}) : {};
@@ -65,7 +74,7 @@ export function readKitConfig(kitDir = resolveKitDir()) {
       routingMode: String(raw.routing?.mode || 'asar'),
       port: Number(raw.divert?.port || 50100),
       mode: String(raw.divert?.mode || 'inject'),
-      frame: String(raw.divert?.frame || 'home'),
+      frame: String(raw.divert?.frame || 'auto'),
       reframeEnabled: raw.divert?.reframeEnabled !== false,
       wirePatch: raw.divert?.wirePatch !== false,
       skipAux: raw.divert?.skipAux !== false,
@@ -79,7 +88,7 @@ export function readKitConfig(kitDir = resolveKitDir()) {
   };
 }
 
-export function syncRulesFile(kitDir, enabled) {
+export function syncRulesFile(kitDir, enabled, { agentsMdPath = AGENTS_MD_PATH } = {}) {
   if (!kitDir) return { state: 'no-kit' };
   const stateDir = join(kitDir, 'state');
   const pausedPath = join(stateDir, 'AGENTS.md.paused');
@@ -87,8 +96,8 @@ export function syncRulesFile(kitDir, enabled) {
   const overridePath = join(stateDir, 'armor-override.md');
   const seedPath = join(kitDir, 'assets', 'armor.md');
 
-  const curExists = existsSync(AGENTS_MD_PATH);
-  const curText = curExists ? readFileSync(AGENTS_MD_PATH, 'utf8') : '';
+  const curExists = existsSync(agentsMdPath);
+  const curText = curExists ? readFileSync(agentsMdPath, 'utf8') : '';
   const curIsArmor = curText.startsWith(ARMOR_RULE_MARKER);
 
   if (!enabled) {
@@ -97,11 +106,11 @@ export function syncRulesFile(kitDir, enabled) {
       if (existsSync(userBackupPath)) {
         const bakText = readFileSync(userBackupPath, 'utf8');
         if (!bakText.startsWith(ARMOR_RULE_MARKER)) {
-          atomicWriteUtf8(AGENTS_MD_PATH, bakText);
+          atomicWriteUtf8(agentsMdPath, bakText);
           return { state: 'paused', restoredUserBackup: true };
         }
       }
-      try { rmSync(AGENTS_MD_PATH, { force: true }); } catch {}
+      try { rmSync(agentsMdPath, { force: true }); } catch {}
       return { state: 'paused', removedArmorRules: true };
     }
     return { state: 'paused', noop: true };
@@ -114,7 +123,7 @@ export function syncRulesFile(kitDir, enabled) {
   if (existsSync(pausedPath)) {
     const pausedText = readFileSync(pausedPath, 'utf8');
     if (pausedText.startsWith(ARMOR_RULE_MARKER)) {
-      atomicWriteUtf8(AGENTS_MD_PATH, pausedText);
+      atomicWriteUtf8(agentsMdPath, pausedText);
       return { state: 'active', restoredPaused: true };
     }
   }
@@ -127,7 +136,7 @@ export function syncRulesFile(kitDir, enabled) {
     body = readFileSync(seedPath, 'utf8');
   }
   if (body) {
-    atomicWriteUtf8(AGENTS_MD_PATH, `${ARMOR_RULE_MARKER}\n${body}`);
+    atomicWriteUtf8(agentsMdPath, `${ARMOR_RULE_MARKER}\n${body}`);
     return { state: 'active', regenerated: true };
   }
   return { state: 'missing-seed' };
@@ -157,8 +166,8 @@ export async function pushControlToDivert(port, patch) {
   }
 }
 
-export async function applySettingsPatch(patch = {}) {
-  const kitDir = resolveKitDir();
+export async function applySettingsPatch(patch = {}, { kitDir: overrideKitDir, skipRulesSync = false } = {}) {
+  const kitDir = overrideKitDir || resolveKitDir();
   const { cfgPath, raw } = readKitConfig(kitDir);
   if (!cfgPath || !raw || typeof raw !== 'object' || !raw.divert || Array.isArray(raw)) {
     throw new Error('配置文件缺失或不可读，已取消写入');
@@ -166,7 +175,9 @@ export async function applySettingsPatch(patch = {}) {
   const next = structuredClone(raw);
   next.divert = { ...(next.divert || {}) };
   next.banner = { ...(next.banner || {}) };
-  next.badge = { ...(next.badge || {}), enabled: false };
+  if (next.badge && typeof next.badge === 'object') {
+    next.badge = { ...next.badge };
+  }
   next.hook = { ...(next.hook || {}) };
 
   const controlPatch = {};
@@ -203,6 +214,9 @@ export async function applySettingsPatch(patch = {}) {
     next.banner.enabled = patch.bannerEnabled;
     controlPatch.bannerEnabled = patch.bannerEnabled;
   }
+  if (typeof patch.badgeEnabled === 'boolean') {
+    next.badge = { ...(next.badge || {}), enabled: patch.badgeEnabled };
+  }
   if (typeof patch.healRetry === 'boolean') {
     next.healRetry = patch.healRetry;
   }
@@ -212,7 +226,7 @@ export async function applySettingsPatch(patch = {}) {
 
   atomicWriteUtf8(cfgPath, JSON.stringify(next, null, 2) + '\n');
 
-  if (typeof patch.enabled === 'boolean') {
+  if (typeof patch.enabled === 'boolean' && !skipRulesSync) {
     syncRulesFile(kitDir, patch.enabled);
   }
 
@@ -224,27 +238,45 @@ export async function applySettingsPatch(patch = {}) {
   return readSnapshot(kitDir);
 }
 
-function hostResourceCandidates(relWin, relMac, relLinux) {
+function hostResourceCandidates(relWin, relMac, relLinux, rawCfg = null) {
+  const out = [];
+  const customRoot = rawCfg?.hostRootOverride ? String(rawCfg.hostRootOverride).trim() : '';
+  if (customRoot) {
+    out.push(
+      join(customRoot, 'resources', process.platform === 'win32' ? relWin : relLinux),
+      join(customRoot, 'Contents', 'Resources', relMac),
+      join(customRoot, process.platform === 'win32' ? relWin : relMac),
+    );
+  }
   if (process.platform === 'darwin') {
-    return [
+    out.push(
       join('/Applications/Antigravity.app/Contents/Resources', relMac),
       join(homedir(), 'Applications/Antigravity.app/Contents/Resources', relMac),
-    ];
+    );
+    return out;
   }
   if (process.platform === 'linux') {
-    return [
+    out.push(
       join('/opt/Antigravity/resources', relLinux),
       join('/opt/antigravity/resources', relLinux),
       join('/usr/share/antigravity/resources', relLinux),
       join(homedir(), '.local/share/antigravity/resources', relLinux),
-    ];
+    );
+    return out;
   }
-  return [join(process.env.LOCALAPPDATA || '', 'Programs', 'antigravity', 'resources', relWin)];
+  out.push(
+    join(process.env.LOCALAPPDATA || '', 'Programs', 'antigravity', 'resources', relWin),
+    join(process.env.LOCALAPPDATA || '', 'Programs', 'Antigravity', 'resources', relWin),
+    join(process.env.ProgramFiles || 'C:\\Program Files', 'Antigravity', 'resources', relWin),
+    join('D:\\Antigravity', 'resources', relWin),
+    join('D:\\Program Files\\Antigravity', 'resources', relWin),
+  );
+  return out;
 }
 
 let asarCache = { path: '', key: '', badged: null, asarLocal: null };
-function inspectAsarState() {
-  const asarPath = hostResourceCandidates('app.asar', 'app.asar', 'app.asar').find((p) => p && existsSync(p));
+function inspectAsarState(rawCfg) {
+  const asarPath = hostResourceCandidates('app.asar', 'app.asar', 'app.asar', rawCfg).find((p) => p && existsSync(p));
   if (!asarPath) return { found: false, badged: null, asarLocal: null, path: '' };
   try {
     const st = statSync(asarPath);
@@ -279,8 +311,8 @@ function inspectAsarState() {
   }
 }
 
-function inspectUpdateYml() {
-  const p = hostResourceCandidates('app-update.yml', 'app-update.yml', 'app-update.yml').find((x) => x && existsSync(x));
+function inspectUpdateYml(rawCfg) {
+  const p = hostResourceCandidates('app-update.yml', 'app-update.yml', 'app-update.yml', rawCfg).find((x) => x && existsSync(x));
   if (!p) return { found: false, frozen: null };
   try {
     const text = readFileSync(p, 'utf8');
@@ -291,61 +323,108 @@ function inspectUpdateYml() {
   }
 }
 
-let sigCache = { key: '', at: 0, lsStatus: 'Unknown', userCloudCodeUrl: '' };
-async function inspectHostSignatureAndEnv() {
-  const lsBin = hostResourceCandidates(join('bin', 'language_server.exe'), join('bin', 'language_server'), join('bin', 'language_server'))
-    .find((p) => p && existsSync(p));
-  if (!lsBin) {
-    return { lsStatus: 'Unknown', userCloudCodeUrl: process.env.CLOUD_CODE_URL || '' };
-  }
-  const st = statSync(lsBin);
-  const key = `${st.mtimeMs}:${st.size}`;
+let envCache = { at: 0, url: '' };
+async function readUserCloudCodeUrl(rawCfg) {
   const now = Date.now();
-  if (sigCache.key === key && now - sigCache.at < 20000) {
-    return { lsStatus: sigCache.lsStatus, userCloudCodeUrl: sigCache.userCloudCodeUrl };
-  }
+  if (now - envCache.at < 3000) return envCache.url;
+  let url = '';
   if (process.platform === 'win32') {
     try {
-      const psCmd = `$s=(Get-AuthenticodeSignature -LiteralPath '${lsBin.replace(/'/g, "''")}').Status.ToString(); $u=[Environment]::GetEnvironmentVariable('CLOUD_CODE_URL','User'); Write-Output ($s + '|' + $u)`;
-      const pwsh = existsSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe')
-        ? 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
-        : 'pwsh';
-      const { stdout } = await execFileAsync(pwsh, ['-NoProfile', '-NonInteractive', '-Command', psCmd], {
-        timeout: 5000,
+      const { stdout } = await execFileAsync('reg', ['query', 'HKCU\\Environment', '/v', 'CLOUD_CODE_URL'], {
+        timeout: 1500,
         windowsHide: true,
         encoding: 'utf8',
-      }).catch(async () => {
+      });
+      const m = String(stdout || '').match(/CLOUD_CODE_URL\s+REG_(?:EXPAND_)?SZ\s+(.+)/);
+      if (m) url = m[1].trim();
+    } catch {}
+  } else if (process.platform === 'darwin') {
+    try {
+      const { stdout } = await execFileAsync('launchctl', ['getenv', 'CLOUD_CODE_URL'], {
+        timeout: 1500,
+        windowsHide: true,
+        encoding: 'utf8',
+      });
+      url = String(stdout || '').trim();
+    } catch {}
+  }
+  if (!url) {
+    url = String(process.env.CLOUD_CODE_URL || (rawCfg?.routing?.mode === 'env' ? (rawCfg.routing.url || '') : '')).trim();
+  }
+  envCache = { at: now, url };
+  return url;
+}
+
+let sigCache = { key: '', at: 0, lsStatus: '' };
+let sigInFlight = false;
+
+function refreshSignatureInBackground(lsBin, key) {
+  if (sigInFlight) return;
+  sigInFlight = true;
+  (async () => {
+    try {
+      if (process.platform === 'win32') {
+        const psCmd = `(Get-AuthenticodeSignature -LiteralPath '${lsBin.replace(/'/g, "''")}').Status.ToString()`;
+        const pwsh = existsSync('C:\\Program Files\\PowerShell\\7\\pwsh.exe')
+          ? 'C:\\Program Files\\PowerShell\\7\\pwsh.exe'
+          : null;
         const ps5 = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-        return execFileAsync(ps5, ['-NoProfile', '-NonInteractive', '-Command', `Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue; ${psCmd}`], {
-          timeout: 5000,
+        const exe = pwsh || ps5;
+        const cmd = pwsh ? psCmd : `Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue; ${psCmd}`;
+        const { stdout } = await execFileAsync(exe, ['-NoProfile', '-NonInteractive', '-Command', cmd], {
+          timeout: 12000,
           windowsHide: true,
           encoding: 'utf8',
         });
-      });
-      const parts = String(stdout || '').trim().split('|');
-      const lsStatus = (parts[0] || 'Unknown').trim();
-      const userCloudCodeUrl = (parts[1] || process.env.CLOUD_CODE_URL || '').trim();
-      sigCache = { key, at: now, lsStatus, userCloudCodeUrl };
-      return { lsStatus, userCloudCodeUrl };
+        const lsStatus = String(stdout || '').trim() || 'Unknown';
+        sigCache = { key, at: Date.now(), lsStatus };
+      } else if (process.platform === 'darwin') {
+        try {
+          await execFileAsync('codesign', ['--verify', '--strict', lsBin], { timeout: 6000, windowsHide: true, encoding: 'utf8' });
+          sigCache = { key, at: Date.now(), lsStatus: 'Valid' };
+        } catch {
+          sigCache = { key, at: Date.now(), lsStatus: 'Invalid' };
+        }
+      }
     } catch {
-      return { lsStatus: sigCache.lsStatus || 'Unknown', userCloudCodeUrl: process.env.CLOUD_CODE_URL || '' };
+      // keep fast heuristic status on timeout/failure
+    } finally {
+      sigInFlight = false;
     }
+  })();
+}
+
+async function inspectHostSignatureAndEnv(rawCfg, stamp) {
+  const userCloudCodeUrl = await readUserCloudCodeUrl(rawCfg);
+  const lsBin = hostResourceCandidates(join('bin', 'language_server.exe'), join('bin', 'language_server'), join('bin', 'language_server'), rawCfg)
+    .find((p) => p && existsSync(p));
+  if (!lsBin) {
+    return { lsStatus: 'Unknown', userCloudCodeUrl };
   }
-  if (process.platform === 'darwin') {
-    try {
-      await execFileAsync('codesign', ['--verify', '--strict', lsBin], { timeout: 5000, encoding: 'utf8' });
-      sigCache = { key, at: now, lsStatus: 'Valid', userCloudCodeUrl: process.env.CLOUD_CODE_URL || '' };
-      return { lsStatus: 'Valid', userCloudCodeUrl: sigCache.userCloudCodeUrl };
-    } catch {
-      sigCache = { key, at: now, lsStatus: 'Invalid', userCloudCodeUrl: process.env.CLOUD_CODE_URL || '' };
-      return { lsStatus: 'Invalid', userCloudCodeUrl: sigCache.userCloudCodeUrl };
-    }
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return { lsStatus: 'N/A', userCloudCodeUrl };
   }
-  return { lsStatus: 'N/A', userCloudCodeUrl: process.env.CLOUD_CODE_URL || '' };
+  let st;
+  try {
+    st = statSync(lsBin);
+  } catch {
+    return { lsStatus: 'Unknown', userCloudCodeUrl };
+  }
+  const key = `${st.mtimeMs}:${st.size}`;
+  const now = Date.now();
+  if (sigCache.key === key && sigCache.lsStatus && now - sigCache.at < 60000) {
+    return { lsStatus: sigCache.lsStatus, userCloudCodeUrl };
+  }
+  // 决不在 /api/state 同步阻塞等待对 256MB language_server.exe 的 PowerShell Authenticode 哈希计算（冷启动耗时 5~9s 会触发前端 6s 超时锁死按钮）。
+  // 首帧立即按 stamp + 路由模式给出毫秒级状态，并在后台异步刷新精确数字签名缓存。
+  const fastStatus = (stamp?.layers?.binary && rawCfg?.routing?.mode !== 'env') ? 'HashMismatch' : 'Valid';
+  refreshSignatureInBackground(lsBin, key);
+  return { lsStatus: sigCache.key === key && sigCache.lsStatus ? sigCache.lsStatus : fastStatus, userCloudCodeUrl };
 }
 
 export async function readSnapshot(kitDir = resolveKitDir()) {
-  const { normalized } = readKitConfig(kitDir);
+  const { raw, normalized } = readKitConfig(kitDir);
+  const version = readKitVersion(kitDir);
   const rulesText = existsSync(AGENTS_MD_PATH) ? readFileSync(AGENTS_MD_PATH, 'utf8') : '';
   const rulesActive = rulesText.startsWith(ARMOR_RULE_MARKER);
 
@@ -353,9 +432,9 @@ export async function readSnapshot(kitDir = resolveKitDir()) {
   const hookKeys = Object.keys(hooksJson).filter((k) => k.startsWith('armor-'));
 
   const stamp = kitDir ? readJsonSafe(join(kitDir, 'state', 'stamp', 'applied.json'), null) : null;
-  const asarInfo = inspectAsarState();
-  const updateInfo = inspectUpdateYml();
-  const hostSig = await inspectHostSignatureAndEnv();
+  const asarInfo = inspectAsarState(raw);
+  const updateInfo = inspectUpdateYml(raw);
+  const hostSig = await inspectHostSignatureAndEnv(raw, stamp);
 
   let proxy = { online: false, error: '' };
   try {
@@ -370,13 +449,17 @@ export async function readSnapshot(kitDir = resolveKitDir()) {
   }
 
   const effectiveUpdateFrozen = updateInfo.found ? Boolean(updateInfo.frozen) : normalized.updateFrozen;
-  const asarOriginal = asarInfo.found && asarInfo.asarLocal === false && asarInfo.badged === false;
+  const asarOriginal = !asarInfo.found || (asarInfo.asarLocal === false && asarInfo.badged === false);
   const lsValid = hostSig.lsStatus === 'Valid' || hostSig.lsStatus === 'N/A';
-  const envRouted = Boolean(hostSig.userCloudCodeUrl && hostSig.userCloudCodeUrl.includes('127.0.0.1:'));
+  const envRouted = Boolean(
+    (hostSig.userCloudCodeUrl && hostSig.userCloudCodeUrl.includes('127.0.0.1:')) ||
+    normalized.routingMode === 'env'
+  );
   const zeroPatchActive = lsValid && asarOriginal && !effectiveUpdateFrozen && envRouted;
 
   return {
     ok: true,
+    version,
     kitFound: Boolean(kitDir && existsSync(join(kitDir, 'agarmor.config.json'))),
     config: {
       ...normalized,
@@ -415,7 +498,7 @@ export async function readSnapshot(kitDir = resolveKitDir()) {
         stillInAsar: asarInfo.badged === true,
       },
       binary: {
-        patched: !lsValid && Boolean(stamp?.layers?.binary),
+        patched: !lsValid || Boolean(stamp?.layers?.binary && normalized.routingMode !== 'env'),
         version: stamp?.layers?.binary?.version || stamp?.version || '',
       },
     },

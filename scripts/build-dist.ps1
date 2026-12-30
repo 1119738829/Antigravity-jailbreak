@@ -74,6 +74,7 @@ if ($missing.Count -gt 0) {
 $mustHave = @('src\state', 'src\cli', 'src\layers', 'src\host', 'src\probe', 'src\util', 'src\hud', 'src\report', 'src\score',
               'assets\hooks', 'assets\frames', 'assets\plugin', 'assets\bank', 'assets\armor.md',
               'assets\frames\eng.txt', 'assets\frames\fiction.txt', 'assets\frames\neutral.txt', 'assets\frames\home.txt',
+              'assets\plugin\sidecars\agarmor_panel\package.json', 'profiles\hosts\2.43.1\profile.json',
               'profiles\hosts', 'bin', 'tests',
               'install.ps1', 'uninstall.ps1', 'verify.ps1', 'start-proxy.ps1', 'scripts\menu.ps1',
               'install.sh', 'uninstall.sh', 'start-proxy.sh', 'start.sh', 'MACOS.md',

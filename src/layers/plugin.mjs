@@ -11,6 +11,7 @@ import { log } from '../util/log.mjs'
 export const PLUGIN_FILES = [
   'plugin.json',
   'logo.svg',
+  join('sidecars', 'agarmor_panel', 'package.json'),
   join('sidecars', 'agarmor_panel', 'sidecar.json'),
   join('sidecars', 'agarmor_panel', 'server.mjs'),
   join('sidecars', 'agarmor_panel', 'kit_bridge.mjs'),

@@ -13,9 +13,9 @@ export async function run(cfg, { flags, opts }) {
     log.error('未知层: ' + layer + '（可用：' + [...VALID_LAYERS].join('/') + '）')
     return EXIT.FATAL
   }
-  const zeroPatch = Boolean(flags['zero-patch'])
+  const zeroPatch = Boolean(flags['zero-patch'] || (!layer && !flags.lite && !flags.native && cfg?.routing?.mode === 'env'))
   const liteOnly = Boolean(flags.lite || flags.native || zeroPatch)
-  const prof = loadProfile(cfg)
+  const prof = loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false })
   if (!prof.ok && !liteOnly && layer !== 'hooks' && layer !== 'agent' && layer !== 'rules' && layer !== 'baseline' && layer !== 'update' && layer !== 'plugin' && layer !== 'envroute') {
     log.error('画像不可用: ' + prof.error)
     return EXIT.FATAL

@@ -14,12 +14,16 @@ import * as agent from '../layers/agent.mjs'
 import * as hooks from '../layers/hooks.mjs'
 import * as ide from '../layers/ide.mjs'
 import * as cli from '../layers/cli.mjs'
+import * as plugin from '../layers/plugin.mjs'
+import * as envroute from '../layers/envroute.mjs'
+import * as memembed from '../layers/memembed.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 
 const SOFT = { baseline, rules, hooks, cli }
 
 export function run(cfg, { flags }) {
-  const liteOnly = Boolean(flags.lite || flags.native)
+  const zeroPatch = Boolean(flags['zero-patch'] || (!flags.lite && !flags.native && cfg?.routing?.mode === 'env'))
+  const liteOnly = Boolean(flags.lite || flags.native || zeroPatch)
   const prof = liteOnly
     ? { ok: false, version: null, profile: null }
     : loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
@@ -109,6 +113,10 @@ export function run(cfg, { flags }) {
   const softTargets = { ...SOFT }
   if (liteOnly) delete softTargets.cli
   if (flags.native || existsSync(agent.agentFile(cfg))) softTargets.agent = agent
+  if (zeroPatch) {
+    softTargets.plugin = plugin
+    softTargets.envroute = envroute
+  }
   for (const [name, mod] of Object.entries(softTargets)) {
     const st = mod.status(cfg, {})
     rows.push({ layer: name, state: st.pending ? 'pending:' + st.pending : 'aligned' })
@@ -118,6 +126,9 @@ export function run(cfg, { flags }) {
     const after = mod.status(cfg, {})
     if (after.pending) { log.error(`${name}: 重打后仍 pending ${after.pending}`); worst = Math.max(worst, EXIT.ACTION) }
     else log.ok(`${name}: 已自愈`)
+  }
+  if (flags.apply && zeroPatch && cfg.memembed?.enabled !== false) {
+    try { memembed.apply(cfg) } catch {}
   }
 
   if (flags.apply && bundleChanged) {
