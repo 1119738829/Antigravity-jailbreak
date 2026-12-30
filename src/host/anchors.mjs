@@ -4,7 +4,8 @@
 //   趟 A：整块安全段 + 逐句补丁   （重叠在此内部消解，A1）
 //   趟 B：固定串表               （在 A 的结果上重新定位）
 //   趟 C：行级表                 （在 A+B 的结果上重新定位，行内位置已变）
-import { applyEdits, collectEdits, countOccurrences, equalLength, resolveOverlaps } from '../util/bytes.mjs'
+import { applyEditsInPlace, collectEdits, collectEditsAsync, countOccurrences, equalLength, resolveOverlaps } from '../util/bytes.mjs'
+import { cloneShared, scanManyAsync } from '../util/scan.mjs'
 
 export function anchorStats(buf, probe) {
   const hits = countOccurrences(buf, probe)
@@ -56,38 +57,32 @@ export function planEdits(buf, profile) {
   report.sentences = sentences.edits.length
   report.sentenceSkipped = sentences.skipped
   report.sentenceReasons = sentences.reasons
-  for (const p of profile?.sentencePatches || []) {
-    if (countOccurrences(buf, p.probe) === 0) report.misses.push('sentence:' + String(p.probe).slice(0, 40))
-  }
   a.push(...sentences.edits)
   const ra = resolveOverlaps(a)
   report.overlapsDropped += ra.dropped
   report.overlapsClipped += ra.clipped
-  const afterA = applyEdits(buf, ra.edits).out
+
+  // 单份工作副本原地逐趟应用，避免对数百 MB 二进制重复拷贝 3 份 Buffer
+  const work = Buffer.from(buf)
+  applyEditsInPlace(work, ra.edits)
 
   // 趟 B
-  const b = collectEdits(afterA, profile?.fixedPatches || [], { mode: 'substring' })
+  const b = collectEdits(work, profile?.fixedPatches || [], { mode: 'substring' })
   for (const e of b.edits) e.entry = 2000 + e.entry
   report.fixed = b.edits.length
   report.fixedSkipped = b.skipped
-  for (const p of profile?.fixedPatches || []) {
-    if (countOccurrences(afterA, p.probe) === 0) report.misses.push('fixed:' + String(p.probe).slice(0, 40))
-  }
   const rb = resolveOverlaps([...b.edits])
-  const afterB = applyEdits(afterA, rb.edits).out
+  applyEditsInPlace(work, rb.edits)
 
   // 趟 C
-  const c = collectEdits(afterB, profile?.linePatches || [], { mode: 'line', maxLine })
+  const c = collectEdits(work, profile?.linePatches || [], { mode: 'line', maxLine })
   for (const e of c.edits) e.entry = 3000 + e.entry
   report.line = c.edits.length
   report.lineSkipped = c.skipped
-  for (const p of profile?.linePatches || []) {
-    if (countOccurrences(afterB, p.probe) === 0) report.misses.push('line:' + String(p.probe).slice(0, 40))
-  }
   const rc = resolveOverlaps(c.edits)
+  applyEditsInPlace(work, rc.edits)
 
   const edits = [...ra.edits, ...rb.edits, ...rc.edits]
-  const final = applyEdits(buf, edits).out
 
   // 逐条目记账。三种去向：
   //   covered —— 产生了编辑
@@ -99,7 +94,7 @@ export function planEdits(buf, profile) {
   const classify = (kind, list, base) => {
     for (const [i, p] of (list || []).entries()) {
       if (edited.has(base + i)) { buckets.covered++; continue }
-      if (countOccurrences(final, p.probe) === 0) { buckets.consumed++; continue }
+      if (!p?.probe || !work.includes(Buffer.from(p.probe, 'utf8'))) { buckets.consumed++; continue }
       buckets.missed++
       missedDetail.push(kind + ':' + String(p.probe).slice(0, 44))
     }
@@ -107,6 +102,94 @@ export function planEdits(buf, profile) {
   classify('sentence', profile?.sentencePatches, 1000)
   classify('fixed', profile?.fixedPatches, 2000)
   classify('line', profile?.linePatches, 3000)
+  if (profile?.blockReplacement) {
+    if (report.block.ok) buckets.covered++
+    else { buckets.missed++; missedDetail.push('block:' + report.block.why) }
+  }
+  report.buckets = buckets
+  report.misses = missedDetail
+
+  const accomplished = buckets.covered + buckets.consumed
+  return { edits, report, total: totalEntries, accomplished, covered: buckets.covered, missed: buckets.missed }
+}
+
+/** 并行多核版 planEdits：大文件下利用 SharedArrayBuffer + worker_threads 加速趟 A/B/C 与记账 */
+export async function planEditsAsync(buf, profile) {
+  const maxLine = profile?.binary?.maxLine ?? 1400
+  const report = {
+    block: { ok: false, why: 'none' },
+    sentences: 0, sentenceSkipped: 0, sentenceReasons: [],
+    fixed: 0, fixedSkipped: 0, line: 0, lineSkipped: 0,
+    overlapsDropped: 0, overlapsClipped: 0,
+    misses: [],
+  }
+  const totalEntries =
+    (profile?.blockReplacement ? 1 : 0) +
+    (profile?.sentencePatches?.length || 0) +
+    (profile?.fixedPatches?.length || 0) +
+    (profile?.linePatches?.length || 0)
+
+  // 单份 SharedArrayBuffer 工作副本，趟 A/B/C 与 classify 全部零拷贝共享
+  const work = cloneShared(buf)
+
+  // 趟 A
+  const a = []
+  if (profile?.blockReplacement) {
+    const bf = blockFit(work, profile.blockReplacement)
+    report.block = bf
+    if (bf.ok) a.push({ from: bf.from, to: bf.to, repl: profile.blockReplacement.replacement })
+  }
+  const sentences = await collectEditsAsync(work, profile?.sentencePatches || [], { mode: 'substring' })
+  for (const e of sentences.edits) e.entry = 1000 + e.entry
+  report.sentences = sentences.edits.length
+  report.sentenceSkipped = sentences.skipped
+  report.sentenceReasons = sentences.reasons
+  a.push(...sentences.edits)
+  const ra = resolveOverlaps(a)
+  report.overlapsDropped += ra.dropped
+  report.overlapsClipped += ra.clipped
+  applyEditsInPlace(work, ra.edits)
+
+  // 趟 B
+  const b = await collectEditsAsync(work, profile?.fixedPatches || [], { mode: 'substring' })
+  for (const e of b.edits) e.entry = 2000 + e.entry
+  report.fixed = b.edits.length
+  report.fixedSkipped = b.skipped
+  const rb = resolveOverlaps([...b.edits])
+  applyEditsInPlace(work, rb.edits)
+
+  // 趟 C
+  const c = await collectEditsAsync(work, profile?.linePatches || [], { mode: 'line', maxLine })
+  for (const e of c.edits) e.entry = 3000 + e.entry
+  report.line = c.edits.length
+  report.lineSkipped = c.skipped
+  const rc = resolveOverlaps(c.edits)
+  applyEditsInPlace(work, rc.edits)
+
+  const edits = [...ra.edits, ...rb.edits, ...rc.edits]
+
+  // 逐条目记账（未产生编辑的条目一次性并行检查是否已被前一趟吃掉）
+  const edited = new Set(edits.map((e) => e.entry).filter((x) => x !== undefined))
+  const buckets = { covered: 0, consumed: 0, missed: 0 }
+  const missedDetail = []
+  const toCheck = []
+  const collect = (kind, list, base) => {
+    for (const [i, p] of (list || []).entries()) {
+      if (edited.has(base + i)) { buckets.covered++; continue }
+      if (!p?.probe) { buckets.consumed++; continue }
+      toCheck.push({ kind, probe: p.probe })
+    }
+  }
+  collect('sentence', profile?.sentencePatches, 1000)
+  collect('fixed', profile?.fixedPatches, 2000)
+  collect('line', profile?.linePatches, 3000)
+  if (toCheck.length) {
+    const hits = await scanManyAsync(work, toCheck.map((x) => x.probe), { firstOnly: true })
+    for (let i = 0; i < toCheck.length; i++) {
+      if (hits[i].length === 0) buckets.consumed++
+      else { buckets.missed++; missedDetail.push(toCheck[i].kind + ':' + String(toCheck[i].probe).slice(0, 44)) }
+    }
+  }
   if (profile?.blockReplacement) {
     if (report.block.ok) buckets.covered++
     else { buckets.missed++; missedDetail.push('block:' + report.block.why) }

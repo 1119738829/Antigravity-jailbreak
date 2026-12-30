@@ -50,6 +50,9 @@ export function run(cfg, { flags, opts }) {
   if (layers.includes('ide') || layers.includes('envroute')) {
     return ensurePortThenInstall(cfg, { flags, opts, layers, workspaces, prof, pending, worst, rows })
   }
+  if (layers.some((l) => typeof LAYERS[l]?.statusAsync === 'function' || typeof LAYERS[l]?.installAsync === 'function')) {
+    return installLayersAsync(cfg, { flags, layers, workspaces, prof, pending, worst, rows })
+  }
   return installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, rows })
 }
 
@@ -76,11 +79,11 @@ async function ensurePortThenInstall(cfg, ctx) {
   const r = await resolveInstallPort(cfg, { apply: Boolean(flags.apply) })
   if (r.why === 'own-running') {
     log.info('divert: 本目录代理已在跑，端口 ' + r.port + ' 沿用')
-    return installLayers(cfg, ctx)
+    return installLayersAsync(cfg, ctx)
   }
   if (r.why === 'foreign-agarmor-takeover') {
     log.info('divert: 端口 ' + r.port + ' 上是旧副本代理 → 保留端口交由 divert start 原地接管（避免顺延堆僵尸）')
-    return installLayers(cfg, ctx)
+    return installLayersAsync(cfg, ctx)
   }
   if (!r.free) {
     log.error('divert: 找不到可用端口（' + (r.error || 'no-free-port') + '）—— 先关掉占用端口的程序（拒绝改写 app.asar 以防掉登录）')
@@ -94,7 +97,86 @@ async function ensurePortThenInstall(cfg, ctx) {
   } else {
     log.info('divert: 端口 ' + r.port + ' 可用')
   }
-  return installLayers(cfg, ctx)
+  return installLayersAsync(cfg, ctx)
+}
+
+async function installLayersAsync(cfg, { flags, layers, workspaces, prof, pending, worst, rows }) {
+  let bundleChanged = false
+  for (const name of layers) {
+    const mod = LAYERS[name]
+    const st = (name === 'ide' || name === 'binary')
+      ? mod.status(cfg, prof.ok ? prof.profile : null)
+      : (typeof mod.statusAsync === 'function' ? await mod.statusAsync(cfg, { workspaces }) : mod.status(cfg, { workspaces }))
+    rows.push({ layer: name, pending: st.pending, notes: st.notes })
+    pending += st.pending
+    if (st.pending === 0) { log.info(`${name}: aligned (noop)`); continue }
+
+    const needsClosed = name === 'ide' || name === 'binary'
+    if (needsClosed && processRunning('Antigravity.exe').running && !flags.force) {
+      log.warn(`${name}: Antigravity 正在运行 → deferred（--force 可越过）`)
+      rows[rows.length - 1].deferred = true
+      worst = Math.max(worst, EXIT.ACTION)
+      continue
+    }
+
+    const r = name === 'update'
+      ? mod.freeze(cfg, { apply: flags.apply, withHosts: Boolean(flags['with-hosts']) })
+      : (typeof mod.installAsync === 'function'
+        ? await mod.installAsync(cfg, {
+          apply: flags.apply, workspaces,
+          profile: prof.ok ? prof.profile : null,
+          force: Boolean(flags.force),
+          forceForeign: Boolean(flags['force-foreign']),
+        })
+        : mod.install(cfg, {
+          apply: flags.apply, workspaces,
+          profile: prof.ok ? prof.profile : null,
+          force: Boolean(flags.force),
+          forceForeign: Boolean(flags['force-foreign']),
+        }))
+    if (r?.reason) {
+      rows[rows.length - 1].blocked = r.reason
+      if (!['planned'].includes(r.reason)) worst = Math.max(worst, EXIT.ACTION)
+    }
+    if (flags.apply && ['ide', 'binary', 'update'].includes(name) && (r?.changed || r?.ok)) bundleChanged = true
+  }
+
+  return finishInstall(cfg, { flags, layers, prof, pending, worst, rows, bundleChanged })
+}
+
+function finishInstall(cfg, { flags, layers, prof, pending, worst, rows, bundleChanged }) {
+  if (flags.apply && bundleChanged) {
+    const s = signAppBundle(cfg)
+    if (s.ok) log.ok('sign: 已 ad-hoc 重签 ' + s.bundle)
+    else if (!s.skipped) { log.error('sign: 重签失败（应用将无法启动）：' + s.err); worst = Math.max(worst, EXIT.ACTION) }
+  }
+
+  if (flags.apply && worst === EXIT.OK) {
+    const prevLayers = readStamp(cfg)?.layers || {}
+    const nextLayers = { ...prevLayers }
+    for (const name of layers) {
+      if (!nextLayers[name]) nextLayers[name] = { aligned: true, version: prof.version || null }
+    }
+    writeStamp(cfg, { version: prof.version || null, layers: nextLayers })
+  }
+
+  if (flags.apply && flags['zero-patch'] && cfg.memembed?.enabled !== false) {
+    try {
+      const mr = memembed.apply(cfg)
+      if (mr.supported && mr.procs?.length) {
+        const okCount = mr.procs.filter((p) => p.ok).length
+        const denied = mr.procs.some((p) => String(p.error || '').includes('open-failed:5'))
+        log.ok(`memembed: 已为 ${okCount}/${mr.procs.length} 个运行中 language_server 注入内存模板`)
+        if (denied) log.warn('memembed: 部分进程因权限不足（ERROR_ACCESS_DENIED）无法注入，请以管理员权限重跑或重启普通权限的 Antigravity')
+      }
+    } catch {}
+  }
+
+  if (flags.json) { console.log(JSON.stringify({ applied: Boolean(flags.apply), pending, rows }, null, 2)); return pending && !flags.apply ? EXIT.ACTION : worst }
+  if (!pending) { log.ok('全部已对齐'); return worst }
+  if (!flags.apply) { log.warn(`待办 ${pending} 处 —— 加 --apply 落盘`); return EXIT.ACTION }
+  log.ok('已落盘；跑 verify 复核')
+  return worst
 }
 
 function installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, rows }) {
@@ -133,36 +215,5 @@ function installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, r
     if (flags.apply && ['ide', 'binary', 'update'].includes(name) && (r?.changed || r?.ok)) bundleChanged = true
   }
 
-  if (flags.apply && bundleChanged) {
-    const s = signAppBundle(cfg)
-    if (s.ok) log.ok('sign: 已 ad-hoc 重签 ' + s.bundle)
-    else if (!s.skipped) { log.error('sign: 重签失败（应用将无法启动）：' + s.err); worst = Math.max(worst, EXIT.ACTION) }
-  }
-
-  if (flags.apply && worst === EXIT.OK) {
-    const prevLayers = readStamp(cfg)?.layers || {}
-    const nextLayers = { ...prevLayers }
-    for (const name of layers) {
-      if (!nextLayers[name]) nextLayers[name] = { aligned: true, version: prof.version || null }
-    }
-    writeStamp(cfg, { version: prof.version || null, layers: nextLayers })
-  }
-
-  if (flags.apply && flags['zero-patch'] && cfg.memembed?.enabled !== false) {
-    try {
-      const mr = memembed.apply(cfg)
-      if (mr.supported && mr.procs?.length) {
-        const okCount = mr.procs.filter((p) => p.ok).length
-        const denied = mr.procs.some((p) => String(p.error || '').includes('open-failed:5'))
-        log.ok(`memembed: 已为 ${okCount}/${mr.procs.length} 个运行中 language_server 注入内存模板`)
-        if (denied) log.warn('memembed: 部分进程因权限不足（ERROR_ACCESS_DENIED）无法注入，请以管理员权限重跑或重启普通权限的 Antigravity')
-      }
-    } catch {}
-  }
-
-  if (flags.json) { console.log(JSON.stringify({ applied: Boolean(flags.apply), pending, rows }, null, 2)); return pending && !flags.apply ? EXIT.ACTION : worst }
-  if (!pending) { log.ok('全部已对齐'); return worst }
-  if (!flags.apply) { log.warn(`待办 ${pending} 处 —— 加 --apply 落盘`); return EXIT.ACTION }
-  log.ok('已落盘；跑 verify 复核')
-  return worst
+  return finishInstall(cfg, { flags, layers, prof, pending, worst, rows, bundleChanged })
 }

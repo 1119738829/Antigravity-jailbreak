@@ -15,9 +15,10 @@ import { join, delimiter } from 'node:path'
 import { atomicWrite, readJson, sha256, stripBom } from '../util/fs.mjs'
 import { log } from '../util/log.mjs'
 import { applyEdits, diffRanges, changesWithin, resolveOverlaps } from '../util/bytes.mjs'
-import { planEdits } from '../host/anchors.mjs'
+import { planEdits, planEditsAsync } from '../host/anchors.mjs'
 import { guidelineEdits, renameEdits, scanGuidelines } from './guidelines.mjs'
-import { verifyBinary } from '../host/verify.mjs'
+import { verifyBinary, verifyBinaryAsync } from '../host/verify.mjs'
+import { readFileShared, ensureShared } from '../util/scan.mjs'
 import { OWN_MARKER_DEFAULT, loadProfile } from '../host/profile.mjs'
 import { saveOriginal, restoreOriginal, refreshStaleOriginal, getOriginal, originalKeyFor } from '../state/backups.mjs'
 import { listProfiles, profilePath } from '../util/paths.mjs'
@@ -54,12 +55,66 @@ export function cliTargets() {
   return out
 }
 
-/** 在若干画像里挑一个对该二进制覆盖率最高的（IDE 版本画像优先，其次按目录扫描） */
+function cmpVerDesc(a, b) {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pb[i] || 0) - (pa[i] || 0)
+    if (d) return d
+  }
+  return 0
+}
+
+// 进程内缓存：避免 install 流程中 status() 与 install() 对同一个大二进制重复跑 pickProfile/planEdits
+const _pickCache = new Map()
+function fileSig(file) {
+  try { const st = statSync(file); return `${file}:${st.size}:${st.mtimeMs}` } catch { return null }
+}
+function pickProfileCached(cfg, file, buf) {
+  const sig = fileSig(file)
+  if (sig && _pickCache.has(sig)) return _pickCache.get(sig)
+  const pk = pickProfile(cfg, buf)
+  if (sig && pk.ok) _pickCache.set(sig, pk)
+  return pk
+}
+
+async function pickProfileCachedAsync(cfg, file, buf) {
+  const sig = fileSig(file)
+  if (sig && _pickCache.has(sig)) return _pickCache.get(sig)
+  const pk = await pickProfileAsync(cfg, buf)
+  if (sig && pk.ok) _pickCache.set(sig, pk)
+  return pk
+}
+
+/** 并行多核版 pickProfile */
+export async function pickProfileAsync(cfg, buf) {
+  const candidates = []
+  const lp = loadProfile(cfg)
+  if (lp.ok) candidates.push({ version: lp.version, profile: lp.profile })
+  for (const v of listProfiles(cfg).slice().sort(cmpVerDesc)) {
+    if (candidates.some((c) => c.version === v)) continue
+    const pr = readJson(profilePath(cfg, v), null)
+    if (pr) candidates.push({ version: v, profile: pr })
+  }
+  let best = null
+  for (const c of candidates) {
+    let plan
+    try { plan = await planEditsAsync(buf, c.profile) } catch { continue }
+    if (!plan.total) continue
+    const coverage = plan.accomplished / plan.total
+    if (!best || coverage > best.coverage) best = { ...c, plan, coverage }
+    if (coverage === 1 && (!c.profile?.blockReplacement || plan.report?.block?.ok)) {
+      return { ok: true, ...best }
+    }
+  }
+  return best && best.coverage >= 0.9 ? { ok: true, ...best } : { ok: false, error: 'no-cli-profile' }
+}
+
+/** 在若干画像里挑一个对该二进制覆盖率最高的（IDE 版本画像优先，其次按版本号降序扫描，满分提前命中） */
 export function pickProfile(cfg, buf) {
   const candidates = []
   const lp = loadProfile(cfg)
   if (lp.ok) candidates.push({ version: lp.version, profile: lp.profile })
-  for (const v of listProfiles(cfg)) {
+  for (const v of listProfiles(cfg).slice().sort(cmpVerDesc)) {
     if (candidates.some((c) => c.version === v)) continue
     const pr = readJson(profilePath(cfg, v), null)
     if (pr) candidates.push({ version: v, profile: pr })
@@ -71,6 +126,9 @@ export function pickProfile(cfg, buf) {
     if (!plan.total) continue
     const coverage = plan.accomplished / plan.total
     if (!best || coverage > best.coverage) best = { ...c, plan, coverage }
+    if (coverage === 1 && (!c.profile?.blockReplacement || plan.report?.block?.ok)) {
+      return { ok: true, ...best }
+    }
   }
   return best && best.coverage >= 0.9 ? { ok: true, ...best } : { ok: false, error: 'no-cli-profile' }
 }
@@ -191,13 +249,15 @@ export function status(cfg, { profile = null } = {}) {
   if (!targets.length) return { layer: 'cli', pending: 0, notes: ['no-agy-binary'], targets: 0, env: envStatus(cfg) }
   const baseProf = profile || loadProfile(cfg).profile
   for (const p of targets) {
+    let buf
+    try { buf = readFileSync(p) } catch { pending++; notes.push('unreadable ' + p); continue }
     let prof = baseProf
     if (!prof) {
-      try { prof = pickProfile(cfg, readFileSync(p)).profile } catch {}
+      try { prof = pickProfileCached(cfg, p, buf).profile } catch {}
     }
     if (!prof) { pending++; notes.push('no-profile ' + p); continue }
     let v
-    try { v = verifyBinary(cfg, prof, { path: p }) } catch (e) { pending++; notes.push('unreadable ' + p); continue }
+    try { v = verifyBinary(cfg, prof, { path: p, buf }) } catch (e) { pending++; notes.push('unreadable ' + p); continue }
     if (!v.armored) { pending++; notes.push('not-armored ' + p) }
     else if (!v.clean) { pending++; notes.push('residual:' + (v.reasons || []).slice(0, 2).join(',') + ' ' + p) }
     else if (!originalKeyFor(cfg, p)) { pending++; notes.push('no-original ' + p) }
@@ -216,9 +276,10 @@ export function install(cfg, { apply = false, profile = null } = {}) {
   let changed = false
   for (const file of targets) {
     let buf = readFileSync(file)
-    const activeProf = baseProf || pickProfile(cfg, buf).profile
+    let picked = baseProf ? null : pickProfileCached(cfg, file, buf)
+    const activeProf = baseProf || picked?.profile
     if (!activeProf) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（no-profile）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
-    let v = verifyBinary(cfg, activeProf, { path: file })
+    let v = verifyBinary(cfg, activeProf, { path: file, buf })
     if (v.armored && v.clean) {
       if (!originalKeyFor(cfg, file)) {
         log.warn('cli: ' + file + ' 已装甲但原件库缺原件，跳过（先回滚或补原件）')
@@ -234,10 +295,13 @@ export function install(cfg, { apply = false, profile = null } = {}) {
       log.warn('cli: 已装甲但有残留，先还原原件再重打 ' + file)
       const orig = origKey ? getOriginal(cfg, origKey) : null
       if (!orig) { log.error('cli: 找不到原件，先 rollback --layer=cli'); return { changed, reason: 'no-original', targets: targets.length } }
-      if (apply) { atomicWrite(file, orig.buf); buf = orig.buf; v = verifyBinary(cfg, activeProf, { path: file }) } else buf = orig.buf
+      picked = null
+      if (apply) { atomicWrite(file, orig.buf); _pickCache.clear(); buf = orig.buf; v = verifyBinary(cfg, activeProf, { path: file, buf }) } else buf = orig.buf
     }
 
-    const pk = activeProf ? { ok: true, profile: activeProf, version: activeProf.hostVersion || 'given', plan: planEdits(buf, activeProf), coverage: 1 } : pickProfile(cfg, buf)
+    const pk = picked?.ok
+      ? picked
+      : (activeProf ? { ok: true, profile: activeProf, version: activeProf.hostVersion || 'given', plan: planEdits(buf, activeProf), coverage: 1 } : pickProfile(cfg, buf))
     if (!pk.ok) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（' + pk.error + '）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
     const prof = pk.profile
     const plan = pk.plan
@@ -286,9 +350,10 @@ export function install(cfg, { apply = false, profile = null } = {}) {
       try { writeFileSync(file, out); rmSync(tmp, { force: true }); how = 'copied' } catch { how = 'locked' }
     }
     if (how === 'locked') { log.error('cli: 写不进去 ' + file); return { changed, reason: 'locked', targets: targets.length } }
+    _pickCache.clear()
     log.ok(`cli: 已写入（${how}），${applied} 处 / ${d.bytes} 字节 ` + file)
 
-    const vv = verifyBinary(cfg, prof, { path: file })
+    const vv = verifyBinary(cfg, prof, { path: file, buf: out })
     if (!vv.clean) {
       log.error('cli: verify 不过 —— 自动还原。' + vv.reasons.join(', '))
       const orig = origKey ? getOriginal(cfg, origKey) : null
@@ -324,14 +389,165 @@ export function verify(cfg, profile = null) {
   if (!targets.length) return { clean: true, targets: 0, env: { pending: 0, notes: [] }, rows: [] }
   const baseProf = profile || loadProfile(cfg).profile
   const rows = targets.map((file) => {
+    let buf
+    try { buf = readFileSync(file) } catch { return { file, clean: false, armored: false, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: ['unreadable'] } }
     let prof = baseProf
     if (!prof) {
-      try { prof = pickProfile(cfg, readFileSync(file)).profile } catch {}
+      try { prof = pickProfileCached(cfg, file, buf).profile } catch {}
     }
     if (!prof) return { file, clean: false, armored: false, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: ['no-profile'] }
-    const v = verifyBinary(cfg, prof, { path: file })
+    const v = verifyBinary(cfg, prof, { path: file, buf })
     return { file, clean: v.clean, armored: v.armored, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: v.reasons }
   })
+  const env = envStatus(cfg)
+  const clean = rows.every((r) => r.clean && r.hasOrig && r.armored) && env.pending === 0
+  return { clean, targets: targets.length, rows, env, reasons: rows.flatMap((r) => r.reasons) }
+}
+
+// ── 并行多核异步版 status / install / verify（供 CLI 命令主路径调用） ────
+
+export async function statusAsync(cfg, { profile = null } = {}) {
+  const notes = []
+  let pending = 0
+  const targets = cliTargets()
+  if (!targets.length) return { layer: 'cli', pending: 0, notes: ['no-agy-binary'], targets: 0, env: envStatus(cfg) }
+  const baseProf = profile || loadProfile(cfg).profile
+  for (const p of targets) {
+    let buf
+    try { buf = readFileShared(p) } catch { pending++; notes.push('unreadable ' + p); continue }
+    let prof = baseProf
+    if (!prof) {
+      try { prof = (await pickProfileCachedAsync(cfg, p, buf)).profile } catch {}
+    }
+    if (!prof) { pending++; notes.push('no-profile ' + p); continue }
+    let v
+    try { v = await verifyBinaryAsync(cfg, prof, { path: p, buf }) } catch { pending++; notes.push('unreadable ' + p); continue }
+    if (!v.armored) { pending++; notes.push('not-armored ' + p) }
+    else if (!v.clean) { pending++; notes.push('residual:' + (v.reasons || []).slice(0, 2).join(',') + ' ' + p) }
+    else if (!originalKeyFor(cfg, p)) { pending++; notes.push('no-original ' + p) }
+  }
+  const env = envStatus(cfg)
+  pending += env.pending
+  notes.push(...env.notes)
+  return { layer: 'cli', pending, notes, targets: targets.length, env }
+}
+
+export async function installAsync(cfg, { apply = false, profile = null } = {}) {
+  const targets = cliTargets()
+  if (!targets.length) { log.info('cli: 未检测到 agy CLI 二进制，跳过'); return { changed: false, targets: 0 } }
+  const baseProf = profile || loadProfile(cfg).profile
+  const marker = baseProf?.binary?.marker || OWN_MARKER_DEFAULT
+  let changed = false
+  for (const file of targets) {
+    let buf = readFileShared(file)
+    let picked = baseProf ? null : await pickProfileCachedAsync(cfg, file, buf)
+    const activeProf = baseProf || picked?.profile
+    if (!activeProf) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（no-profile）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
+    let v = await verifyBinaryAsync(cfg, activeProf, { path: file, buf })
+    if (v.armored && v.clean) {
+      if (!originalKeyFor(cfg, file)) {
+        log.warn('cli: ' + file + ' 已装甲但原件库缺原件，跳过（先回滚或补原件）')
+        return { changed, reason: 'no-original', targets: targets.length }
+      }
+      log.info('cli: already armored & clean (noop) ' + file)
+      continue
+    }
+
+    let origKey = originalKeyFor(cfg, file)
+    if (v.armored && !v.clean) {
+      log.warn('cli: 已装甲但有残留，先还原原件再重打 ' + file)
+      const orig = origKey ? getOriginal(cfg, origKey) : null
+      if (!orig) { log.error('cli: 找不到原件，先 rollback --layer=cli'); return { changed, reason: 'no-original', targets: targets.length } }
+      picked = null
+      if (apply) { atomicWrite(file, orig.buf); _pickCache.clear(); buf = ensureShared(orig.buf); v = await verifyBinaryAsync(cfg, activeProf, { path: file, buf }) } else buf = ensureShared(orig.buf)
+    }
+
+    const pk = picked?.ok
+      ? picked
+      : (activeProf ? { ok: true, profile: activeProf, version: activeProf.hostVersion || 'given', plan: await planEditsAsync(buf, activeProf), coverage: 1 } : await pickProfileAsync(cfg, buf))
+    if (!pk.ok) { log.error('cli: 没有对 ' + file + ' 覆盖够的画像（' + pk.error + '）'); return { changed, reason: 'no-reanchor', targets: targets.length } }
+    const prof = pk.profile
+    const plan = pk.plan
+    if (!plan.total || plan.accomplished / plan.total < 0.9) {
+      log.error('cli: 锚点覆盖不足 ' + plan.accomplished + '/' + plan.total + ' ' + file)
+      return { changed, reason: 'anchor-coverage', targets: targets.length }
+    }
+
+    const gd = guidelineEdits(buf)
+    const rn = renameEdits(buf)
+    const merged = resolveOverlaps([...plan.edits, ...gd.edits, ...rn.edits])
+    plan.edits = merged.edits
+    plan.report.overlapsDropped += merged.dropped
+    plan.report.overlapsClipped += merged.clipped
+    log.info(`cli: ${file}  profile=${pk.version}  锚点=${plan.accomplished}/${plan.total}  block=${plan.report.block.ok ? 'fit ' + plan.report.block.span + 'B' : plan.report.block.why}`)
+    log.info(`cli: 条文 句=${gd.edits.length} 改名=${rn.edits.length} 句级=${plan.report.sentences} 固定串=${plan.report.fixed} 行级=${plan.report.line} 合计=${plan.edits.length}`)
+    if (!plan.edits.length) { log.error('cli: 没有可打的编辑 ' + file); return { changed, reason: 'no-edits', targets: targets.length } }
+    if (!apply) { log.warn('cli: dry-run（待补丁 ' + plan.edits.length + ' 处）'); continue }
+
+    const { out, applied, unfit } = applyEdits(buf, plan.edits)
+    if (unfit) log.warn('cli: 裁齐后放不下 ' + unfit + ' 条')
+    const gdScan = scanGuidelines(out)
+    if (!gdScan.clean) log.warn('cli: 条文残留 ' + JSON.stringify(gdScan.sentencesLeft))
+    const d = diffRanges(buf, out)
+    if (!d.sameLength) { log.error('cli: 长度变了（等长不变式破了）'); return { changed, reason: 'length-changed', targets: targets.length } }
+    const outside = changesWithin(d, plan.edits)
+    if (outside.length) log.warn('cli: 改了计划外区间 ' + outside.length + ' 处')
+
+    const tmp = file + '.armor-new'
+    writeFileSync(tmp, out)
+    chmodSync(tmp, 0o755)
+    const st = stampCheck(tmp)
+    if (!st.ok) {
+      log.error('cli: --version 自检失败，不替换 ' + file + '：' + st.err)
+      try { rmSync(tmp, { force: true }) } catch {}
+      return { changed, reason: 'stamp-failed', targets: targets.length }
+    }
+    log.ok('cli: --version 自检通过（' + st.out + '）')
+
+    if (!v.armored) {
+      refreshStaleOriginal(cfg, file, marker)
+      origKey = saveOriginal(cfg, file, buf, { why: 'pre-cli-binary' }).key
+    }
+    let how = 'renamed'
+    try { renameSync(tmp, file) } catch {
+      try { writeFileSync(file, out); rmSync(tmp, { force: true }); how = 'copied' } catch { how = 'locked' }
+    }
+    if (how === 'locked') { log.error('cli: 写不进去 ' + file); return { changed, reason: 'locked', targets: targets.length } }
+    _pickCache.clear()
+    log.ok(`cli: 已写入（${how}），${applied} 处 / ${d.bytes} 字节 ` + file)
+
+    const vv = await verifyBinaryAsync(cfg, prof, { path: file, buf: ensureShared(out) })
+    if (!vv.clean) {
+      log.error('cli: verify 不过 —— 自动还原。' + vv.reasons.join(', '))
+      const orig = origKey ? getOriginal(cfg, origKey) : null
+      if (orig) { atomicWrite(file, orig.buf); chmodSync(file, 0o755); if (IS_MAC) adhocSignFile(file); log.warn('cli: 已回滚到原件') }
+      return { changed, reason: 'verify-failed', reasons: vv.reasons, targets: targets.length }
+    }
+    if (IS_MAC) adhocSignFile(file)
+    changed = true
+  }
+
+  const er = applyEnv(cfg, { apply })
+  if (er.changed) changed = true
+  return { changed, targets: targets.length }
+}
+
+export async function verifyAsync(cfg, profile = null) {
+  const targets = cliTargets()
+  if (!targets.length) return { clean: true, targets: 0, env: { pending: 0, notes: [] }, rows: [] }
+  const baseProf = profile || loadProfile(cfg).profile
+  const rows = []
+  for (const file of targets) {
+    let buf
+    try { buf = readFileShared(file) } catch { rows.push({ file, clean: false, armored: false, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: ['unreadable'] }); continue }
+    let prof = baseProf
+    if (!prof) {
+      try { prof = (await pickProfileCachedAsync(cfg, file, buf)).profile } catch {}
+    }
+    if (!prof) { rows.push({ file, clean: false, armored: false, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: ['no-profile'] }); continue }
+    const v = await verifyBinaryAsync(cfg, prof, { path: file, buf })
+    rows.push({ file, clean: v.clean, armored: v.armored, hasOrig: Boolean(originalKeyFor(cfg, file)), reasons: v.reasons })
+  }
   const env = envStatus(cfg)
   const clean = rows.every((r) => r.clean && r.hasOrig && r.armored) && env.pending === 0
   return { clean, targets: targets.length, rows, env, reasons: rows.flatMap((r) => r.reasons) }

@@ -80,7 +80,7 @@ export async function run(cfg, { flags, opts }) {
   // agy CLI：二进制判官补丁 + 改道环境变量
   if (!liteOnly && (!layer || layer === 'cli')) {
     const cli = await import('../layers/cli.mjs')
-    const r = cli.verify(cfg, prof.ok ? prof.profile : null)
+    const r = await cli.verifyAsync(cfg, prof.ok ? prof.profile : null)
     out.layers.cli = r
   }
   const okDone = Object.values(out.layers).every((l) => l.clean)

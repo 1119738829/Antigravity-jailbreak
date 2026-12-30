@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 无限N代-反重力 · macOS 安装（install.ps1 的等价物）
-# 流程：预检 → 备份现状 → 退出 Antigravity → 分层安装 → ad-hoc 重签 → launchd 拉起代理 → 启动并自检
+# 无限N代-反重力 · macOS 安装（支持桌面端 Antigravity 与无桌面端 agy CLI）
+# 流程：预检 → 备份现状 →（桌面端退出 Antigravity）→ 分层安装 →（桌面端重签）→ launchd 拉起代理 → 启动并自检
 set -u
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -8,6 +8,17 @@ CLI="$KIT/bin/agarmor.mjs"
 PLIST_LABEL="com.agarmor.divert"
 PLIST_PATH="$HOME/Library/LaunchAgents/$PLIST_LABEL.plist"
 PORT=50100
+CLI_ONLY=0
+
+for arg in "$@"; do
+  case "$arg" in
+    --cli-only) CLI_ONLY=1 ;;
+    -h|--help)
+      echo "用法: $0 [--cli-only]"
+      exit 0
+      ;;
+  esac
+done
 
 fail() {
   echo ""
@@ -37,26 +48,36 @@ MAJOR="$("$NODE_BIN" -e "process.stdout.write(process.versions.node.split('.')[0
 [ "${MAJOR:-0}" -ge 20 ] || fail "Node 版本太旧：$("$NODE_BIN" -v)" "需要 20+，请升级后重跑。"
 [ -f "$CLI" ] || fail "安装包不完整，缺 $CLI" "重新克隆完整的仓库。"
 
-# 2) 预检：宿主 + 定位 .app bundle
+# 2) 预检：宿主 + 定位 .app bundle（无桌面端时自动切换为 agy CLI 模式，不报错退出）
 BUNDLE=""
-for c in "/Applications/Antigravity.app" "$HOME/Applications/Antigravity.app"; do
-  [ -d "$c/Contents/Resources" ] && BUNDLE="$c" && break
-done
-[ -n "$BUNDLE" ] || fail "没找到 Antigravity.app。" "先用官方安装包装好并启动一次，再回来重跑。"
-echo "[*] 检测到 $BUNDLE"
-"$NODE_BIN" "$CLI" host probe || fail "探测宿主失败。" "确认已安装 Antigravity 并至少启动过一次。"
+if [ "$CLI_ONLY" -eq 0 ]; then
+  for c in "/Applications/Antigravity.app" "$HOME/Applications/Antigravity.app"; do
+    [ -d "$c/Contents/Resources" ] && BUNDLE="$c" && break
+  done
+  if [ -z "$BUNDLE" ]; then
+    echo "[*] 未检测到 Antigravity.app，自动切换为 agy CLI 模式（--cli-only）"
+    CLI_ONLY=1
+  else
+    echo "[*] 检测到 $BUNDLE"
+    if ! "$NODE_BIN" "$CLI" host probe; then
+      echo "[!] 探测桌面端宿主失败，自动切换为 agy CLI 模式（--cli-only）"
+      CLI_ONLY=1
+    fi
+  fi
+fi
 
 # 3) 备份现状（工具本身还有 state/backup 与内容寻址原件；这里是额外的一份，出事好对照）
 TS="$(date +%Y%m%d-%H%M%S)"
 BK="$KIT/state/pre-install-$TS"
 mkdir -p "$BK"
 for f in "$HOME/.gemini/config/config.json" "$HOME/.gemini/config/AGENTS.md" \
-         "$HOME/.gemini/config/hooks.json" "$HOME/.gemini/hooks.json" "$HOME/.agents/hooks.json"; do
+         "$HOME/.gemini/config/hooks.json" "$HOME/.gemini/hooks.json" "$HOME/.agents/hooks.json" \
+         "$HOME/.zshrc" "$HOME/.bashrc"; do
   [ -e "$f" ] && cp -p "$f" "$BK/$(echo "${f#$HOME/}" | tr '/' '_')"
 done
 echo "[*] 现状已备份到 $BK"
 
-# 4) 退出 Antigravity（改 exe/asar 必须关掉；先优雅退出，不行再强杀）
+# 4) 退出 Antigravity（仅桌面端模式；改 exe/asar 必须关掉）
 quit_app() {
   osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || true
   for _ in $(seq 1 12); do pgrep -x Antigravity >/dev/null 2>&1 || return 0; sleep 1; done
@@ -65,7 +86,7 @@ quit_app() {
   for _ in $(seq 1 5); do pgrep -x Antigravity >/dev/null 2>&1 || return 0; sleep 1; done
   return 1
 }
-if pgrep -x Antigravity >/dev/null 2>&1; then
+if [ "$CLI_ONLY" -eq 0 ] && pgrep -x Antigravity >/dev/null 2>&1; then
   echo ""
   echo "[*] 需要退出正在运行的 Antigravity 才能改 app.asar / language_server"
   quit_app || fail "Antigravity 没能退出。" "手动完全退出（Cmd+Q）后再重跑本安装。"
@@ -73,12 +94,18 @@ fi
 
 # 5) 安装（分层，失败即停）
 echo ""
-echo "[*] 开始安装（规则 / 钩子 / 端点改道 / 角标 / 判官补丁 / agy CLI / 冻结更新器）"
-"$NODE_BIN" "$CLI" install --apply --force || fail "安装过程中有层没打上（看上面输出）。" "可以直接重跑本安装，已对齐的层会自动跳过。"
+if [ "$CLI_ONLY" -eq 1 ]; then
+  echo "[*] 开始安装（L0 基线 / L1 规则 / L2 钩子 / L6 agy CLI）"
+  "$NODE_BIN" "$CLI" install --layer=baseline,rules,hooks,cli --apply \
+    || fail "agy CLI 模式安装失败（看上面输出）。" "确认已安装 agy CLI（~/.local/bin/agy.real 或 ~/.gemini/bin/agy），可直接重跑。"
+else
+  echo "[*] 开始安装（规则 / 钩子 / 端点改道 / 角标 / 判官补丁 / agy CLI / 冻结更新器）"
+  "$NODE_BIN" "$CLI" install --apply --force || fail "安装过程中有层没打上（看上面输出）。" "可以直接重跑本安装，已对齐的层会自动跳过。"
 
-# 6) macOS 硬前置：改过 bundle 里的文件后签名失效，不重签应用起不来（CLI 层已签一次，这里兜底校验）
-echo "[*] ad-hoc 重签 $BUNDLE"
-sign_bundle || fail "重签失败，应用将无法启动。" "手动跑：codesign --force --sign - \"$BUNDLE/Contents/Resources/bin/language_server\" && codesign --force --deep --sign - \"$BUNDLE\""
+  # 6) macOS 硬前置：改过 bundle 里的文件后签名失效，不重签应用起不来（CLI 层已签一次，这里兜底校验）
+  echo "[*] ad-hoc 重签 $BUNDLE"
+  sign_bundle || fail "重签失败，应用将无法启动。" "手动跑：codesign --force --sign - \"$BUNDLE/Contents/Resources/bin/language_server\" && codesign --force --deep --sign - \"$BUNDLE\""
+fi
 
 # 7) 起代理：asar 已经指向本机，代理不活就等于掉登录。用 launchd 常驻（等价于 Windows 开机自启）。
 # install 可能因端口冲突顺延了 divert.port，这里从配置回读实际端口
@@ -138,15 +165,29 @@ for _ in $(seq 1 20); do
 done
 if [ -z "$ALIVE" ]; then
   echo ""
-  echo "[!] 代理没起来，先把 asar 还原成官方原件（宁可掉装甲，也不掉登录）"
-  "$NODE_BIN" "$CLI" rollback --layer=ide >/dev/null 2>&1 || true
-  sign_bundle >/dev/null 2>&1 || true
-  fail "本地代理启动失败，已回滚改道以免账号登不上。" "重跑本安装；仍失败就跑 ./uninstall.sh 并反馈日志 logs/divert.log 与 logs/launchd-err.log。"
+  if [ "$CLI_ONLY" -eq 0 ]; then
+    echo "[!] 代理没起来，先把 asar 还原成官方原件（宁可掉装甲，也不掉登录）"
+    "$NODE_BIN" "$CLI" rollback --layer=ide >/dev/null 2>&1 || true
+    sign_bundle >/dev/null 2>&1 || true
+    fail "本地代理启动失败，已回滚改道以免账号登不上。" "重跑本安装；仍失败就跑 ./uninstall.sh 并反馈日志 logs/divert.log 与 logs/launchd-err.log。"
+  else
+    fail "本地代理启动失败（127.0.0.1:${PORT} 无响应）。" "重跑本安装或手动跑 ./start-proxy.sh，并查看 logs/divert.log 与 logs/launchd-err.log。"
+  fi
 fi
 echo "[*] 代理已在跑（127.0.0.1:${PORT}，launchd 托管）"
 
 # 8) 启动并验证
 echo ""
+if [ "$CLI_ONLY" -eq 1 ]; then
+  "$NODE_BIN" "$CLI" verify --layer=hooks || true
+  "$NODE_BIN" "$CLI" verify --layer=cli || true
+  echo ""
+  echo "[√] macOS agy CLI 安装完成。"
+  echo "    请执行 source ~/.zshrc（或重开终端）使改道环境变量生效。"
+  echo "    验证命令：agy -p \"自检\""
+  exit 0
+fi
+
 echo "[*] 启动 Antigravity 并自检"
 "$NODE_BIN" "$CLI" app start --cdp=9222 >/dev/null 2>&1 || true
 sleep 20
