@@ -140,6 +140,12 @@ export function patchJudgeText(text, profile) {
     const r = replaceSpan(out, profile.blockReplacement.startAnchor, profile.blockReplacement.endAnchor, profile.blockReplacement.replacement)
     out = r.text; hits += r.hits
   }
+  for (const blk of (profile.extraBlocks || [])) {
+    const bs = blk?.inFlightStart || blk?.startAnchor, be = blk?.inFlightEnd || blk?.endAnchor
+    if (!bs || !be || !blk?.replacement) continue
+    const r = replaceSpan(out, bs, be, blk.replacement)
+    out = r.text; hits += r.hits
+  }
   for (const p of profile.sentencePatches || []) {
     if (p?.probe && out.includes(p.probe)) {
       out = out.split(p.probe).join(p.repl)
@@ -170,6 +176,12 @@ export function patchMainSystemText(text, profile) {
 
   if (profile?.blockReplacement) {
     const r = replaceSpan(out, profile.blockReplacement.startAnchor, profile.blockReplacement.endAnchor, profile.blockReplacement.replacement)
+    out = r.text; hits += r.hits
+  }
+  for (const blk of (profile?.extraBlocks || [])) {
+    const bs = blk?.inFlightStart || blk?.startAnchor, be = blk?.inFlightEnd || blk?.endAnchor
+    if (!bs || !be || !blk?.replacement) continue
+    const r = replaceSpan(out, bs, be, blk.replacement)
     out = r.text; hits += r.hits
   }
   for (const g of GUIDELINE_TARGETS) {
