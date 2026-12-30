@@ -1,6 +1,7 @@
 ﻿# 无限N代-反重力 · 安装
 param(
-  [switch]$ZeroPatch
+  [switch]$ZeroPatch,
+  [switch]$CliOnly
 )
 
 # 严禁设为 Stop：Windows PowerShell 下 node 往 stderr 打一条 WARN（如"需要重启生效"）
@@ -63,50 +64,65 @@ $ver = & node -v
 if ([int](($ver -replace '^v','') -split '\.')[0] -lt 20) { Fail ('Node 版本太旧：' + $ver) '需要 20+，请升级后重跑。' }
 if (-not (Test-Path $Cli)) { Fail ('安装包不完整，缺 ' + $Cli) '重新解压完整的压缩包。' }
 
-# 2) 预检：宿主
-$probe = (& node $Cli host probe --json 2>$null | Out-String).Trim()
-if (-not $probe) { Fail '探测宿主失败。' '确认已安装 Antigravity 并至少启动过一次。' }
-try {
-  $info = $probe | ConvertFrom-Json
-} catch {
-  Fail ('解析宿主信息失败：' + $_.Exception.Message) ('原始输出：' + $probe.Substring(0, [Math]::Min(160, $probe.Length)))
-}
-if (-not $info.version) { Fail '没找到 Antigravity 安装目录。' '先用官方安装包装好并启动一次，再回来重跑。' }
-
-Write-Host ('[*] 检测到 Antigravity ' + $info.version) -ForegroundColor Cyan
-$shape = if ($info.binary -and $info.binary.shape) { $info.binary.shape } else { 'unknown' }
-$cov = if ($info.binary -and $null -ne $info.binary.coverage) { [math]::Round(($info.binary.coverage * 100), 1) } else { 0 }
-Write-Host ('[*] 二进制锚点覆盖：' + $cov + '%（形状 ' + $shape + '）') -ForegroundColor Cyan
-
-if (-not $ZeroPatch) {
-  if ($shape -eq 'foreign' -or $shape -eq 'foreign-armor' -or $cov -lt 85) {
-    Write-Host ''
-    Write-Host ('[!] 这个版本没有专门适配（覆盖 ' + $cov + '%），打补丁有风险。') -ForegroundColor Yellow
-    Write-Host '    推荐改用零改盘模式（install.ps1 -ZeroPatch），不改 exe/asar。' -ForegroundColor Yellow
-    $go = Read-Host '    仍要继续全量改盘？[y/N]'
-    if ($go -notmatch '^[Yy]') { Fail '已按你的选择中止。' '可运行：powershell -File install.ps1 -ZeroPatch' }
+# 2) 预检：宿主（无桌面版环境时自动切换为 agy CLI 模式，不报错退出）
+$info = $null
+if (-not $CliOnly) {
+  $probe = (& node $Cli host probe --json 2>$null | Out-String).Trim()
+  if ($probe) {
+    try { $info = $probe | ConvertFrom-Json } catch { $info = $null }
   }
+  if (-not $info -or -not $info.version) {
+    $hasAgy = [bool](Get-Command agy -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $HOME '.local\bin\agy*')) -or (Test-Path (Join-Path $HOME '.gemini\bin\agy*'))
+    if (-not $hasAgy) {
+      Fail '没找到 Antigravity 桌面端安装目录，也未检测到 agy CLI。' '请先用官方安装包装好 Antigravity 并至少启动一次（或先安装 agy CLI），再回来重跑。'
+    }
+    Write-Host '[*] 未检测到桌面端 Antigravity，但检测到 agy CLI，自动切换为 agy CLI 模式（-CliOnly）' -ForegroundColor Yellow
+    $CliOnly = $true
+  }
+}
 
-  # 3) 关闭 Antigravity（连子进程树一起，并等到真的退出）
-  $stopScript = Join-Path $Kit 'scripts\stop-host.ps1'
-  if (Test-Path $stopScript) { . $stopScript } else { function Stop-AntigravityAndWait { param($TimeoutSeconds) Get-Process -Name 'Antigravity','language_server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 6; return 1 } }
-  $running = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue)
-  if ($running.Count -gt 0) {
-    Write-Host ''
-    Write-Host ('[*] 关闭 Antigravity（' + $running.Count + ' 个进程，连子进程树）并等待句柄释放…') -ForegroundColor Cyan
-    $n = Stop-AntigravityAndWait -TimeoutSeconds 25
-    $left = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue).Count
-    if ($left -gt 0) {
-      Write-Host ('[!] 还有 ' + $left + ' 个进程没退（可能被安全软件拦住）。继续安装，binary 层若撞 locked 会自动重试/回滚。') -ForegroundColor Yellow
-    } else {
-      Write-Host ('[*] 已全部退出（' + $n + ' 个）') -ForegroundColor Cyan
+if (-not $CliOnly) {
+  Write-Host ('[*] 检测到 Antigravity ' + $info.version) -ForegroundColor Cyan
+  $shape = if ($info.binary -and $info.binary.shape) { $info.binary.shape } else { 'unknown' }
+  $cov = if ($info.binary -and $null -ne $info.binary.coverage) { [math]::Round(($info.binary.coverage * 100), 1) } else { 0 }
+  Write-Host ('[*] 二进制锚点覆盖：' + $cov + '%（形状 ' + $shape + '）') -ForegroundColor Cyan
+
+  if (-not $ZeroPatch) {
+    if ($shape -eq 'foreign' -or $shape -eq 'foreign-armor' -or $cov -lt 85) {
+      Write-Host ''
+      Write-Host ('[!] 这个版本没有专门适配（覆盖 ' + $cov + '%），打补丁有风险。') -ForegroundColor Yellow
+      Write-Host '    推荐改用零改盘模式（install.ps1 -ZeroPatch），不改 exe/asar。' -ForegroundColor Yellow
+      $go = Read-Host '    仍要继续全量改盘？[y/N]'
+      if ($go -notmatch '^[Yy]') { Fail '已按你的选择中止。' '可运行：powershell -File install.ps1 -ZeroPatch' }
+    }
+
+    # 3) 关闭 Antigravity（连子进程树一起，并等到真的退出）
+    $stopScript = Join-Path $Kit 'scripts\stop-host.ps1'
+    if (Test-Path $stopScript) { . $stopScript } else { function Stop-AntigravityAndWait { param($TimeoutSeconds) Get-Process -Name 'Antigravity','language_server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 6; return 1 } }
+    $running = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue)
+    if ($running.Count -gt 0) {
+      Write-Host ''
+      Write-Host ('[*] 关闭 Antigravity（' + $running.Count + ' 个进程，连子进程树）并等待句柄释放…') -ForegroundColor Cyan
+      $n = Stop-AntigravityAndWait -TimeoutSeconds 25
+      $left = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue).Count
+      if ($left -gt 0) {
+        Write-Host ('[!] 还有 ' + $left + ' 个进程没退（可能被安全软件拦住）。继续安装，binary 层若撞 locked 会自动重试/回滚。') -ForegroundColor Yellow
+      } else {
+        Write-Host ('[*] 已全部退出（' + $n + ' 个）') -ForegroundColor Cyan
+      }
     }
   }
 }
 
 # 4) 安装（分层，严格检查 install 自身退出码，不被 scrub 覆盖）
 Write-Host ''
-if ($ZeroPatch) {
+if ($CliOnly) {
+  Write-Host '[*] 开始 agy CLI 模式安装（L0 基线 / L1 规则 / L2 钩子 / L6 agy CLI）' -ForegroundColor Cyan
+  & node $Cli install --layer=baseline,rules,hooks,cli --apply
+  $installCode = $LASTEXITCODE
+  & node $Cli scrub apply
+  if ($installCode -ne 0) { Fail 'agy CLI 模式安装未能全部落盘（看上面输出）。' '确认已安装 agy CLI 后可直接重跑，已对齐的层会自动跳过。' }
+} elseif ($ZeroPatch) {
   Write-Host '[*] 开始零改盘安装（规则 / 钩子 / 原生侧边栏插件 / CLOUD_CODE_URL / 内存模板重锚）' -ForegroundColor Cyan
   & node $Cli install --zero-patch --apply
   $installCode = $LASTEXITCODE
@@ -124,7 +140,9 @@ if ($ZeroPatch) {
 & node $Cli divert start --watchdog
 if ($LASTEXITCODE -ne 0) {
   Write-Host ''
-  if ($ZeroPatch) {
+  if ($CliOnly) {
+    Fail '本地代理启动失败。' '重跑本安装；仍失败请查看 logs\divert.log。'
+  } elseif ($ZeroPatch) {
     Write-Host '[!] 代理没起来，先清理 CLOUD_CODE_URL 环境变量（宁可掉装甲，也不掉登录）' -ForegroundColor Yellow
     & node $Cli rollback --layer=envroute --apply | Out-Null
   } else {
@@ -178,6 +196,17 @@ if (-not $autoStartOk) {
 
 # 6) 启动并验证
 Write-Host ''
+if ($CliOnly) {
+  Write-Host '[*] 校验 agy CLI 与钩子状态' -ForegroundColor Cyan
+  & node $Cli verify --layer=hooks
+  & node $Cli verify --layer=cli
+  Write-Host ''
+  Write-Host '[√] agy CLI 模式安装完成！' -ForegroundColor Green
+  Write-Host '    请重开终端后运行：agy -p "自检"' -ForegroundColor Green
+  Write-Host ''
+  Pause-IfInteractive
+  [Environment]::Exit(0)
+}
 if ($ZeroPatch) {
   Write-Host '[*] 校验零改盘配置与内存重锚状态' -ForegroundColor Cyan
   & node $Cli verify --zero-patch

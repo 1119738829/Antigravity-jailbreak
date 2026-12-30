@@ -8,12 +8,12 @@
 
 **A verifiable, reversible, multi-layer local runtime & proxy customization system for Antigravity IDE and `agy` CLI.**
 
-**Current Release: v4.0.4+ · Supports Antigravity 2.43.1+ (Zero-Disk-Patch `CLOUD_CODE_URL` + Dynamic `embed.FS` Memory Redirection + Native Sidebar Console) · Windows / macOS / Linux / `agy` CLI**
+**Current Release: v4.0.5 · Supports Antigravity 2.43.1+ (Zero-Disk-Patch `CLOUD_CODE_URL` + Dynamic `embed.FS` Memory Redirection + Multi-Core Parallel Engine + Native Sidebar Console) · Windows / macOS / Linux / `agy` CLI**
 
 <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="platform">
 <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
 <img src="https://img.shields.io/badge/host-Antigravity%202.43.1%2B-orange" alt="host">
-<img src="https://img.shields.io/badge/tests-326%2F326-brightgreen" alt="tests">
+<img src="https://img.shields.io/badge/tests-334%2F334-brightgreen" alt="tests">
 <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
 <img src="https://img.shields.io/badge/license-Non--Commercial-lightgrey" alt="license">
 

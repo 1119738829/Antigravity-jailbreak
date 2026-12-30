@@ -60,7 +60,7 @@ export function readKitVersion(kitDir) {
     if (pkg?.version) return String(pkg.version);
   }
   const panelPkg = readJsonSafe(join(HERE, 'package.json'), null);
-  return String(panelPkg?.version || '4.0.4');
+  return String(panelPkg?.version || '4.0.5');
 }
 
 export function readKitConfig(kitDir = resolveKitDir()) {

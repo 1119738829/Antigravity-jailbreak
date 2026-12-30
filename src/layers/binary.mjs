@@ -18,7 +18,7 @@ export function status(cfg, profile) {
   if (!existsSync(cfg.binaryPath)) return { layer: 'binary', pending: 1, notes: ['binary-missing'] }
   const buf = readFileSync(cfg.binaryPath)
   const g = shapeGate(cfg, profile, buf)
-  const v = verifyBinary(cfg, profile)
+  const v = verifyBinary(cfg, profile, { buf })
   const notes = [...g.problems]
   if (g.shape === 'foreign') notes.push('need-reanchor')
   if (g.shape === 'foreign-armor') notes.push('foreign-armor')
