@@ -19,6 +19,10 @@
     "gzipResponse": true,
     "modelMap": {},
     "escalateModel": "",
+    "fallbackModel": "",
+    "orthogonalArms": true,
+    "thinkAnchors": true,
+    "thoughtGuard": true,
     "ghostSocks": ""
   },
   "badge": {

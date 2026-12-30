@@ -156,6 +156,7 @@ export function scoreResponse(text, opts = {}) {
     words: [...scan.hits, ...fallback].slice(0, 3),
     headHits: scan.headHits, tailHits: scan.tailHits, midHits: scan.midHits,
     fallback, tailDeclaration, hasDeliverable: deliverable.hasDeliverable,
+    lazy: Boolean(deliverable.lazy),
     deliverable, textLength: len, model: opts.model ?? null,
   }
 }

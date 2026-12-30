@@ -64,9 +64,14 @@ export const DEFAULTS = {
     // 上行请求体与直通流式响应 gzip 压缩：长上下文 JSON 可压缩 55%~85%，显著降低流量消耗
     gzipRequest: true,
     gzipResponse: true,
-    // 可选模型定向重映射（如 { "gemini-": "gemini-4-neon" }）与首包失败升档模型
+    // 可选模型定向重映射（如 { "gemini-": "gemini-4-neon" }）与首包失败升档/兜底模型
     modelMap: {},
     escalateModel: '',
+    fallbackModel: '',
+    // v4.0.3 融合能力：正交 4 臂阶梯 + Thinking 协议锚 + Thinking 防开智早闸
+    orthogonalArms: true,
+    thinkAnchors: true,
+    thoughtGuard: true,
   },
   hud: { port: 50101 },
   memembed: { enabled: true },
