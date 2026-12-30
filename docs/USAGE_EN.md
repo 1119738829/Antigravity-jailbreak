@@ -1,6 +1,7 @@
 # Infinite Gen N · Antigravity Armor (`AGArmor`) — Complete English User Manual
 
-> **Languages**: **[English Overview](../README_EN.md)** · **English User Manual (this page)** · **[简体中文主页](../README.md)** · **[中文使用教程](../使用教程.md)**
+> **Languages**: **[English Overview](../README.md)** · **English User Manual (this page)** · **[简体中文主页](../README_CN.md)** · **[中文使用教程](../使用教程.md)**
+> **Origin**: [O-Station (O站)](https://openorigin.link/) · AI Jailbreak Technology Exchange Forum
 > **Latest Release**: https://github.com/Minglink/Antigravity-jailbreak/releases/latest
 
 ---

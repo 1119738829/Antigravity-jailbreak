@@ -81,7 +81,7 @@ $mustHave = @('src\state', 'src\cli', 'src\layers', 'src\host', 'src\probe', 'sr
               'install-linux.sh', 'uninstall-linux.sh', 'LINUX.md',
               '00-点我开始.cmd', '安装.cmd', '卸载.cmd', '验证.cmd', '修正代理.cmd',
               'install.cmd', 'install-zero-patch.cmd', 'uninstall.cmd', 'verify.cmd', 'start-proxy.cmd',
-              'README_EN.md', 'docs\USAGE_EN.md', 'agarmor.config.json')
+              'README.md', 'README_CN.md', 'README_EN.md', 'docs\USAGE_EN.md', 'agarmor.config.json')
 foreach ($p in $mustHave) {
   if (-not (Test-Path (Join-Path $Stage "$Name\$p"))) { throw "关键路径缺失：$p" }
 }

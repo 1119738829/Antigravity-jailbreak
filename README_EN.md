@@ -4,7 +4,12 @@
 
 # Infinite Gen N · Antigravity Armor (`AGArmor`)
 
-**[English](README_EN.md)** · **[Detailed Usage Manual](docs/USAGE_EN.md)** · **[简体中文](README.md)** · **[中文使用教程](使用教程.md)**
+<p>
+  <a href="README.md"><img src="https://img.shields.io/badge/Language-English%20(Current)-2ea44f?style=for-the-badge" alt="English (Current)"></a>
+  <a href="README_CN.md"><img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87%20(%E7%82%B9%E5%87%BB%E5%88%87%E6%8D%A2)-1f6feb?style=for-the-badge" alt="点击切换简体中文"></a>
+  <a href="docs/USAGE_EN.md"><img src="https://img.shields.io/badge/Manual-English%20Visual%20Guide-8957e5?style=for-the-badge" alt="English Visual Guide"></a>
+  <a href="使用教程.md"><img src="https://img.shields.io/badge/%E6%95%99%E7%A8%8B-%E4%B8%AD%E6%96%87%E4%BD%BF%E7%94%A8%E6%95%99%E7%A8%8B-d29922?style=for-the-badge" alt="中文使用教程"></a>
+</p>
 
 **A verifiable, reversible, multi-layer local runtime & proxy customization system for Antigravity IDE and `agy` CLI.**
 
@@ -17,7 +22,7 @@
 <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
 <img src="https://img.shields.io/badge/license-Non--Commercial-lightgrey" alt="license">
 
-Origin: [OpenOrigin (O-Station)](https://openorigin.link/) · Open-Source AI Engineering Research Community
+Origin: [O-Station (O站)](https://openorigin.link/) · AI Jailbreak Technology Exchange Forum
 
 ### [Download Latest Release](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [All Releases](https://github.com/Minglink/Antigravity-jailbreak/releases) · [Step-by-Step English Guide](docs/USAGE_EN.md)
 
