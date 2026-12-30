@@ -25,6 +25,12 @@ export function verifyBinary(cfg, profile, { path = null, planned = null } = {})
     if (!gd.clean) reasons.push('guidelines-present:' + JSON.stringify(gd.sentencesLeft) + ',tpl=' + gd.templatesLeft)
   }
   for (const s of stillThere) reasons.push('mustVanish-still-present:' + s.slice(0, 40))
+  // extraBlocks（如身份模板整段改写）仍未打：锚点还在 → 未完成
+  for (const blk of (profile?.extraBlocks || [])) {
+    if (blk?.startAnchor && countOccurrences(buf, blk.startAnchor) > 0) {
+      reasons.push('extraBlock-still-present:' + String(blk.name || '').slice(0, 24))
+    }
+  }
   for (const s of knownGoneBack) reasons.push('knownGone-reappeared:' + s.slice(0, 40))
   if (mustVanish.length === 0) reasons.push('mustVanish-empty')
 

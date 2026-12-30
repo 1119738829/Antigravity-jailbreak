@@ -38,8 +38,10 @@ export function planEdits(buf, profile) {
     overlapsDropped: 0, overlapsClipped: 0,
     misses: [],
   }
+  const extraBlocks = Array.isArray(profile?.extraBlocks) ? profile.extraBlocks : []
   const totalEntries =
     (profile?.blockReplacement ? 1 : 0) +
+    extraBlocks.length +
     (profile?.sentencePatches?.length || 0) +
     (profile?.fixedPatches?.length || 0) +
     (profile?.linePatches?.length || 0)
@@ -50,6 +52,12 @@ export function planEdits(buf, profile) {
     const bf = blockFit(buf, profile.blockReplacement)
     report.block = bf
     if (bf.ok) a.push({ from: bf.from, to: bf.to, repl: profile.blockReplacement.replacement })
+  }
+  report.extraBlocks = []
+  for (const [i, blk] of extraBlocks.entries()) {
+    const bf = blockFit(buf, blk)
+    report.extraBlocks.push(bf)
+    if (bf.ok) a.push({ from: bf.from, to: bf.to, repl: blk.replacement, entry: 4000 + i })
   }
   const sentences = collectEdits(buf, profile?.sentencePatches || [], { mode: 'substring' })
   for (const e of sentences.edits) e.entry = 1000 + e.entry
@@ -110,6 +118,12 @@ export function planEdits(buf, profile) {
   if (profile?.blockReplacement) {
     if (report.block.ok) buckets.covered++
     else { buckets.missed++; missedDetail.push('block:' + report.block.why) }
+  }
+  for (const [i, bf] of report.extraBlocks.entries()) {
+    if (edited.has(4000 + i)) { buckets.covered++; continue }
+    if (countOccurrences(final, extraBlocks[i].startAnchor) === 0) { buckets.consumed++; continue }
+    buckets.missed++
+    missedDetail.push('extraBlock:' + (bf.why || 'miss'))
   }
   report.buckets = buckets
   report.misses = missedDetail
