@@ -107,6 +107,7 @@ export async function pickProfileAsync(cfg, buf) {
     const pr = readJson(profilePath(cfg, v), null)
     if (pr) candidates.push({ version: v, profile: pr })
   }
+  const alreadyArmored = buf.includes(Buffer.from(OWN_MARKER_DEFAULT, 'utf8'))
   let best = null
   for (const c of candidates) {
     let plan
@@ -114,6 +115,9 @@ export async function pickProfileAsync(cfg, buf) {
     if (!plan.total) continue
     const coverage = plan.accomplished / plan.total
     if (!best || coverage > best.coverage) best = { ...c, plan, coverage }
+    if (alreadyArmored && coverage >= 0.9) {
+      return { ok: true, ...best }
+    }
     if (coverage === 1 && allBlocksFit(c.profile, plan)) {
       return { ok: true, ...best }
     }
@@ -131,6 +135,7 @@ export function pickProfile(cfg, buf) {
     const pr = readJson(profilePath(cfg, v), null)
     if (pr) candidates.push({ version: v, profile: pr })
   }
+  const alreadyArmored = buf.includes(Buffer.from(OWN_MARKER_DEFAULT, 'utf8'))
   let best = null
   for (const c of candidates) {
     let plan
@@ -138,6 +143,9 @@ export function pickProfile(cfg, buf) {
     if (!plan.total) continue
     const coverage = plan.accomplished / plan.total
     if (!best || coverage > best.coverage) best = { ...c, plan, coverage }
+    if (alreadyArmored && coverage >= 0.9) {
+      return { ok: true, ...best }
+    }
     if (coverage === 1 && allBlocksFit(c.profile, plan)) {
       return { ok: true, ...best }
     }
