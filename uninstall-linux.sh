@@ -29,6 +29,23 @@ if [ -f "$PID_FILE" ]; then
   rm -f "$PID_FILE"
 fi
 pkill -f "agarmor\.mjs divert run" >/dev/null 2>&1 || true
+pkill -f "agarmor\.mjs divert watchdog" >/dev/null 2>&1 || true
+for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+  [ -f "$rc" ] || continue
+  "$NODE_BIN" -e '
+    const fs = require("fs");
+    const rc = process.argv[1];
+    const begin = "# >>> agarmor divert-autostart >>>";
+    const end = "# <<< agarmor divert-autostart <<<";
+    const cur = fs.readFileSync(rc, "utf8");
+    const s = cur.indexOf(begin), e = cur.indexOf(end);
+    if (s >= 0 && e > s) {
+      let next = cur.slice(0, s).replace(/\n+$/, "\n") + cur.slice(e + end.length).replace(/^\n+/, "\n");
+      if (!next.endsWith("\n")) next += "\n";
+      fs.writeFileSync(rc, next, "utf8");
+    }
+  ' "$rc" 2>/dev/null || true
+done
 
 echo "[*] 逐层还原"
 "$NODE_BIN" "$CLI" rollback --layer=cli >/dev/null 2>&1 || true

@@ -121,7 +121,7 @@ PORT="$("$NODE_BIN" -e "const fs=require('fs');try{const c=JSON.parse(fs.readFil
 echo "[*] 注册 launchd 开机自启代理（端口 ${PORT}）"
 case "$KIT" in
   "$HOME/Downloads"*|"$HOME/Desktop"*|"$HOME/Documents"*)
-    echo "[!] 警告：当前目录位于 macOS TCC 受保护目录（$KIT）。"
+    echo "[!] 警告：当前目录位于 macOS TCC 受保护目录（${KIT}）。"
     echo "    重启后 launchd 可能因无权访问该目录报 EX_CONFIG (78) 导致代理无法自启！"
     echo "    强烈建议把本目录移到 ~/agarmor 或 ~/.local/share/agarmor 后再运行 bash install.sh。"
     ;;

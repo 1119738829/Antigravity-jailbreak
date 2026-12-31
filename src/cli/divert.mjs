@@ -8,7 +8,7 @@ import { startDivert } from '../layers/divert.mjs'
 import { status as ideStatus } from '../layers/ide.mjs'
 import { listening, probeAlive, parseLinuxListening } from '../probe/alive.mjs'
 import { ROOT } from '../util/paths.mjs'
-import { IS_MAC, IS_LINUX } from '../util/platform.mjs'
+import { IS_MAC, IS_LINUX, IS_ANDROID, IS_LINUX_LIKE } from '../util/platform.mjs'
 
 const pidFile = (cfg) => join(cfg.stateDir, 'divert.pid')
 const wdPidFile = (cfg) => join(cfg.stateDir, 'watchdog.pid')
@@ -29,7 +29,7 @@ function spawnDetached(cfg, args, errName) {
 }
 
 function ensureWatchdog(cfg) {
-  if (IS_MAC || IS_LINUX) return // macOS 由 launchd、Linux 由 systemd --user / nohup 托管
+  if (IS_MAC || IS_LINUX) return // macOS 由 launchd、桌面 Linux 由 systemd --user 托管；Windows 与 Android/Termux 用内建 watchdog
   const old = readWdPid(cfg)
   if (alive(old)) return
   spawnDetached(cfg, [join(ROOT, 'bin', 'agarmor.mjs'), 'divert', 'watchdog'], 'watchdog-stderr.log')
@@ -41,7 +41,9 @@ function ensureWatchdog(cfg) {
  * 而 asar 里写的还是上一次的端口，重启直接掉登录。
  */
 export async function ownDivertOn(cfg, port = Number(cfg.divert?.port || 0)) {
-  if (!port || !listening(port).listening) return { ours: false, port }
+  if (!port) return { ours: false, port }
+  const http = await probeAlive(port)
+  if (!http.ok && !listening(port).listening) return { ours: false, port }
   // macOS 的 launchd 直接执行 "divert run"，不会生成 divert.pid。
   // 用端口监听进程及命令行确认归属，避免重装时误把自己的代理当作冲突端口。
   if (IS_MAC) {
@@ -52,8 +54,7 @@ export async function ownDivertOn(cfg, port = Number(cfg.divert?.port || 0)) {
       const cmd = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 10000 })
       if (!cmd.includes(join(ROOT, 'bin', 'agarmor.mjs')) || !cmd.includes('divert run')) return { ours: false, port }
     } catch { return { ours: false, port } }
-  } else if (!alive(readPid(cfg))) return { ours: false, port }
-  const http = await probeAlive(port)
+  } else if (!alive(readPid(cfg)) && !(IS_LINUX_LIKE && stragglers().length)) return { ours: false, port }
   return { ours: http.ok, port }
 }
 
@@ -92,7 +93,7 @@ function stragglers() {
     } catch { /* 没有 lsof 就只靠 pid 文件 */ }
     return out
   }
-  if (IS_LINUX) {
+  if (IS_LINUX_LIKE) {
     try {
       const outPs = execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8', timeout: 10000 })
       for (const line of outPs.split(/\r?\n/)) {
@@ -144,7 +145,7 @@ export function isOurDivertPid(cfg, pid) {
   }
   try {
     if (IS_MAC) return matches(execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 10000 }))
-    if (IS_LINUX) return matches(execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: 10000 }))
+    if (IS_LINUX || process.platform === 'android') return matches(execFileSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: 10000 }))
     const row = nodeCmdlines().find((r) => r.pid === pid)
     return Boolean(row && matches(row.cmd))
   } catch { return false }
@@ -187,10 +188,11 @@ export async function run(cfg, { flags, opts, rest }) {
 
   if (sub === 'start') {
     const port = Number(opts.port || cfg.divert.port)
-    if (listening(port).listening) {
+    const httpPre = await probeAlive(port, { timeoutMs: 800 })
+    if (httpPre.ok || listening(port).listening) {
       // 已经在跑：但可能是**别的目录**装的那一份（临时解压目录被删掉后就废了），
       // 所以不能只看端口有没有人听，要看是不是本目录起的。
-      const http = await probeAlive(port)
+      const http = httpPre.ok ? httpPre : await probeAlive(port)
       const pidMeta = readJson(pidFile(cfg), {}) || {}
       const pid = Number(pidMeta.pid || 0)
       const samePort = !pidMeta.port || Number(pidMeta.port) === port
@@ -201,25 +203,28 @@ export async function run(cfg, { flags, opts, rest }) {
             return Number(out.split(/\s+/).filter(Boolean)[0]) || 0
           } catch { return 0 }
         }
-        if (IS_LINUX) {
+        if (IS_LINUX_LIKE) {
           try {
             const out = execFileSync('ss', ['-ltnp'], { encoding: 'utf8', timeout: 10000 })
             return parseLinuxListening(out, port).pid || 0
-          } catch { return 0 }
+          } catch {
+            // Android/Termux 非 root 无法使用 ss/lsof，回退到 ps 匹配本目录 divert run 进程
+            return stragglers().find((p) => p !== readWdPid(cfg)) || 0
+          }
         }
         return 0
       })()
       const owner = (() => {
-        const target = (IS_MAC || IS_LINUX) ? (portPid || pid) : pid
+        const target = (IS_MAC || IS_LINUX_LIKE) ? (portPid || pid) : pid
         if (!target) return ''
         try {
           if (IS_MAC) return execFileSync('ps', ['-o', 'command=', '-p', String(target)], { encoding: 'utf8', timeout: 10000 })
-          if (IS_LINUX) return execFileSync('ps', ['-o', 'args=', '-p', String(target)], { encoding: 'utf8', timeout: 10000 })
+          if (IS_LINUX_LIKE) return execFileSync('ps', ['-o', 'args=', '-p', String(target)], { encoding: 'utf8', timeout: 10000 })
           // wmic 在新版 Win11 已被移除，统一走 nodeCmdlines（内含 PowerShell 回退）
           return (nodeCmdlines().find((r) => r.pid === target) || {}).cmd || ''
         } catch { return '' }
       })()
-      const mine = ((IS_MAC || IS_LINUX) ? Boolean(portPid || pid) : Boolean(pid && samePort)) && alive((IS_MAC || IS_LINUX) ? (portPid || pid) : pid)
+      const mine = ((IS_MAC || IS_LINUX_LIKE) ? Boolean(portPid || pid) : Boolean(pid && samePort)) && alive((IS_MAC || IS_LINUX_LIKE) ? (portPid || pid) : pid)
         && owner.includes('agarmor') && owner.includes('divert')
       if (http.ok && mine) {
         if (flags.watchdog) ensureWatchdog(cfg)
@@ -236,7 +241,7 @@ export async function run(cfg, { flags, opts, rest }) {
               const p = Number(line.trim())
               if (p && p !== pid) { try { process.kill(p) } catch {} }
             }
-          } else if (IS_LINUX) {
+          } else if (IS_LINUX_LIKE) {
             if (portPid && portPid !== process.pid) { try { process.kill(portPid) } catch {} }
             for (const p of stragglers()) if (p !== pid) { try { process.kill(p) } catch {} }
           } else {
@@ -329,7 +334,8 @@ export async function run(cfg, { flags, opts, rest }) {
       try {
         const envRoute = cfg.routing?.mode === 'env' || String(process.env.CLOUD_CODE_URL || '').includes('127.0.0.1:')
         if (envRoute) await syncMemEmbed()
-        if (!envRoute && !isAsarLocal()) return // 按 mtime 缓存判定 asar 状态，避免每 15s 重读整份几十 MB asar
+        // Android/Termux 无桌面 asar，主要靠 CLI CLOUD_CODE_URL 走本地代理，不应因缺 asar 跳过保活
+        if (!IS_ANDROID && !envRoute && !isAsarLocal()) return // 按 mtime 缓存判定 asar 状态，避免每 15s 重读整份几十 MB asar
         const port = Number(cfg.divert?.port || 50100)
         // 纯 HTTP 探活：零子进程、零 netstat、彻底杜绝 Windows Terminal 每 15 秒闪窗
         const up = (await probeAlive(port)).ok
@@ -361,7 +367,8 @@ export async function run(cfg, { flags, opts, rest }) {
     const port = cfg.divert.port
     const l = listening(port)
     const pid = readPid(cfg)
-    const http = l.listening ? await probeAlive(port) : { ok: false }
+    const http = await probeAlive(port)
+    if (http.ok) l.listening = true
     const healthy = Boolean(l.listening && http.ok)
     if (flags.json) { console.log(JSON.stringify({ port, listening: l.listening, pid, http, healthy }, null, 2)); return healthy ? EXIT.OK : EXIT.ACTION }
     log.raw(`divert ${l.listening ? 'LISTENING :' + port : 'down'}  pid=${pid || '-'}  alive=${http.ok}`)

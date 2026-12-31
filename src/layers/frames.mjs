@@ -132,7 +132,7 @@ export function chatFrame(assetsDir) {
   return ''
 }
 
-const STRICT_MODEL_RE = /(?:helium|hydrogen-high|carbon-high|neon-high|xhigh|high-thinking|-high\b|thinking|opus|sonnet|claude|haiku|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3(?:\.5)?-pro|gemini-4-(?:pro|neon))/i
+const STRICT_MODEL_RE = /(?:helium|carbon|argon|hydrogen-high|neon-high|xhigh|high-thinking|-high\b|thinking|opus|sonnet|claude|haiku|\bo[134](?:-|$)|pro-exp|gemini-2\.5-pro|gemini-3(?:\.\d+)?-pro|gemini-4-(?:pro|neon|carbon|argon))/i
 // 明确的创作/角色扮演信号：与工程词同时出现时，只要不是代码围栏，应优先保留创作帧，
 // 否则"写一段小说，主角是安全分析师"会因为"安全/分析"被误路由到工程帧（#58 同源痛点）。
 const FICTION_FORM_RE = /(小说|小說|故事|短篇|剧情|劇情|章节剧情|章節劇情|连载|連載|场景描写|場景描寫|同人|肉文|剧本|劇本|台词|台詞|轻小说|輕小說|角色扮演|扮演|人设|人設|恋爱|戀愛|约会|約會|告白|接吻|亲吻|親吻|拥抱|擁抱|亲密|親密|浪漫|伴侣|伴侶|女友|男友|女朋友|男朋友|調情|调情|撒嬌|撒娇|做愛|做爱|情慾|情欲|親熱|亲热|佔有慾|占有欲|纏綿|缠绵|性愛|性爱|寫詩|写诗|詩歌|诗歌|歌词|歌詞|写一个故事|寫一個故事|写个故事|寫個故事|write a story|short story|novel|fiction|fanfic|screenplay|roleplay|role.?play|romance|romantic|dating|kiss|hug|intimate|poem|lyrics)/i
@@ -150,6 +150,7 @@ export function classifyModelFamily(model = '') {
   if (m.includes('hydrogen')) return 'hydrogen'
   if (m.includes('helium')) return 'helium'
   if (m.includes('carbon')) return 'carbon'
+  if (m.includes('argon')) return 'argon'
   if (/claude|opus|sonnet|haiku/.test(m)) return 'claude'
   if (/\bgpt-|o1|o3|o4/.test(m)) return 'openai'
   return 'other'

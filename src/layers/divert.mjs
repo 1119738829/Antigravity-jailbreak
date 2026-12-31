@@ -643,7 +643,7 @@ export function shapeBody(raw, sources, attempt, cfg = {}, onStat = null, maxAtt
   const useCleanWire = !ortho && cleanWire
   const effectiveAttempt = Math.max(attempt, healRetryCount > 0 ? 1 : 0)
   const modelFamily = classifyModelFamily(body.model || '')
-  const useThinkingAnchor = Boolean(cfg.divert?.thinkAnchors) && ['neon', 'carbon', 'helium', 'hydrogen'].includes(modelFamily)
+  const useThinkingAnchor = Boolean(cfg.divert?.thinkAnchors) && ['neon', 'carbon', 'helium', 'hydrogen', 'argon'].includes(modelFamily)
   if (useCleanWire) {
     // 裸奔档：只做纯删除，不加任何我们自己的文本
     routedFrame = 'clean-wire'

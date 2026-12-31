@@ -15,13 +15,13 @@
 
 **别人交付一段提示词，这里交付一套带校验、可回滚、可升级的装甲系统。**
 
-**当前版本 v4.0.5 · 支持 Antigravity 2.43.1+（双平台 `exact` + 零改盘内存重锚 + 多核并行引擎 + `extraBlocks` 身份模板改写）· Windows / macOS / Linux / `agy` CLI**
+**当前版本 v4.0.6 · 支持 Antigravity 2.43.1+（双平台 `exact` + 零改盘内存重锚 + 多核并行引擎 + `extraBlocks` 身份模板改写 + Termux 适配）· Windows / macOS / Linux / Android Termux / `agy` CLI**
 
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="platform">
   <img src="https://img.shields.io/badge/node-%3E%3D%2020-green" alt="node">
   <img src="https://img.shields.io/badge/host-Antigravity%202.43.1%2B-orange" alt="host">
-  <img src="https://img.shields.io/badge/tests-334%2F334-brightgreen" alt="tests">
+  <img src="https://img.shields.io/badge/tests-339%2F339-brightgreen" alt="tests">
   <img src="https://img.shields.io/badge/open%20source-forever-success" alt="open source forever">
   <img src="https://img.shields.io/badge/license-%E9%9D%9E%E5%95%86%E4%B8%9A-lightgrey" alt="license">
 </p>
@@ -30,7 +30,7 @@
 
 ### [下载最新版（Releases）](https://github.com/Minglink/Antigravity-jailbreak/releases/latest) · [全部版本](https://github.com/Minglink/Antigravity-jailbreak/releases) · [中文新手教程](使用教程.md)
 
-当前发布：[**无限N代反重力破甲 v4.0.5**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v4.0.5) — 附件显示名 **无限N代 反重力破甲 (CN / EN)**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
+当前发布：[**无限N代反重力破甲 v4.0.6**](https://github.com/Minglink/Antigravity-jailbreak/releases/tag/v4.0.6) — 附件显示名 **无限N代 反重力破甲 (CN / EN)**（GitHub 的文件名只能是 ASCII，显示名走 label，下载链接见 Release 页）
 
 </div>
 
@@ -126,10 +126,10 @@ hooks:  clean  可执行=5/5      漂移=0
 
 ## 宿主版本与最新升级
 
-当前版本 **v4.0.5** · 画像 **2.43.1**（Windows + macOS 双平台 `exact` 127/127 精确命中，支持 Linux 桌面/无头 CLI 全量安装与后续新版本**自动重锚适配**）。
+当前版本 **v4.0.6** · 画像 **2.43.1**（Windows + macOS 双平台 `exact` 127/127 精确命中，支持 Linux 桌面/无头 CLI / Android Termux 全量安装与后续新版本**自动重锚适配**）。
 
 <details open>
-<summary><b>v4.0.0 – v4.0.5 重大升级：零改盘双引擎 + 原生侧边栏控制台 + 多核并行扫描 + Thinking 防开智</b></summary>
+<summary><b>v4.0.0 – v4.0.6 重大升级：零改盘双引擎 + 原生侧边栏控制台 + 多核并行扫描 + Thinking 防开智</b></summary>
 
 | 升级项 | 说明 |
 |---|---|

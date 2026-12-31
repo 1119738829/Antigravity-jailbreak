@@ -1,6 +1,6 @@
 // 探活：落盘 exe/asar 之后必须能证明宿主还活着、且 LS 连的是 divert
 import { execFileSync } from 'node:child_process'
-import { IS_MAC, IS_LINUX, shortName } from '../util/platform.mjs'
+import { IS_MAC, IS_LINUX_LIKE, shortName } from '../util/platform.mjs'
 
 /** 按 /FO CSV /NH 解析 Windows tasklist，避免中/繁/日文系统下 "no tasks" 本地化文本误判 */
 export function parseTasklistCsv(out, name) {
@@ -40,9 +40,9 @@ export function parseLinuxListening(out, port) {
 }
 
 export function processRunning(name) {
-  if (IS_MAC || IS_LINUX) {
+  if (IS_MAC || IS_LINUX_LIKE) {
     const short = shortName(name)
-    const names = IS_LINUX && short.toLowerCase() !== short ? [short, short.toLowerCase()] : [short]
+    const names = IS_LINUX_LIKE && short.toLowerCase() !== short ? [short, short.toLowerCase()] : [short]
     // 严格按精确进程名（-x）匹配，绝不用 -f 扫完整命令行（避免命中仓库目录名 Antigravity-jailbreak 自判运行中）
     for (const n of names) {
       try {
@@ -66,7 +66,7 @@ export function listening(port) {
       return { listening: Boolean(pid), line: pid ? `pid ${pid}` : null }
     } catch (e) { return { listening: false, error: e.message } }
   }
-  if (IS_LINUX) {
+  if (IS_LINUX_LIKE) {
     try {
       const out = execFileSync('ss', ['-ltnp'], { encoding: 'utf8', timeout: 10000 })
       const hit = parseLinuxListening(out, port)

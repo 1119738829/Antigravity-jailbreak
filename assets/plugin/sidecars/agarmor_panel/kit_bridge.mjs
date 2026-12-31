@@ -10,8 +10,13 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 export const GEMINI_HOME = join(homedir(), '.gemini');
 export const AGENTS_MD_PATH = join(GEMINI_HOME, 'config', 'AGENTS.md');
+export const GEMINI_MD_PATH = join(GEMINI_HOME, 'GEMINI.md');
 export const HOOKS_JSON_PATH = join(GEMINI_HOME, 'config', 'hooks.json');
 export const ARMOR_RULE_MARKER = '<!-- agarmor v1 -->';
+const GEMINI_POINTER_START = '<!-- ARMOR-POINTER (managed by agarmor) -->';
+const GEMINI_POINTER_END = '<!-- /ARMOR-POINTER -->';
+const GEMINI_SYNC_START = '<!-- agarmor:prompt-sync:begin -->';
+const GEMINI_SYNC_END = '<!-- agarmor:prompt-sync:end -->';
 const BADGE_MARK = '/* agarmor-badge v17 */';
 
 export const ALLOWED_MODES = new Set(['inject', 'guard', 'passthrough']);
@@ -60,7 +65,7 @@ export function readKitVersion(kitDir) {
     if (pkg?.version) return String(pkg.version);
   }
   const panelPkg = readJsonSafe(join(HERE, 'package.json'), null);
-  return String(panelPkg?.version || '4.0.5');
+  return String(panelPkg?.version || '4.0.6');
 }
 
 export function readKitConfig(kitDir = resolveKitDir()) {
@@ -88,9 +93,48 @@ export function readKitConfig(kitDir = resolveKitDir()) {
   };
 }
 
-export function syncRulesFile(kitDir, enabled, { agentsMdPath = AGENTS_MD_PATH } = {}) {
+function stripManagedSpan(text, begin, end) {
+  let out = String(text || '');
+  for (;;) {
+    const s = out.indexOf(begin);
+    if (s < 0) break;
+    const e = out.indexOf(end, s + begin.length);
+    if (e < 0) break;
+    out = out.slice(0, s) + '\n' + out.slice(e + end.length);
+  }
+  return out;
+}
+
+function syncGeminiMdPointer(stateDir, enabled, geminiMdPath) {
+  if (!geminiMdPath) return;
+  const pausedGemini = join(stateDir, 'GEMINI.md.paused');
+  if (!enabled) {
+    if (!existsSync(geminiMdPath)) return;
+    const raw = readFileSync(geminiMdPath, 'utf8');
+    if (!raw.includes(GEMINI_POINTER_START) && !raw.includes(GEMINI_SYNC_START)) return;
+    atomicWriteUtf8(pausedGemini, raw);
+    let cleaned = stripManagedSpan(raw, GEMINI_POINTER_START, GEMINI_POINTER_END);
+    cleaned = stripManagedSpan(cleaned, GEMINI_SYNC_START, GEMINI_SYNC_END).replace(/\n{3,}/g, '\n\n').trim();
+    if (!cleaned) {
+      try { rmSync(geminiMdPath, { force: true }); } catch {}
+    } else {
+      atomicWriteUtf8(geminiMdPath, cleaned + '\n');
+    }
+    return;
+  }
+  if (existsSync(pausedGemini)) {
+    const pausedRaw = readFileSync(pausedGemini, 'utf8');
+    if (pausedRaw.includes(GEMINI_POINTER_START) || pausedRaw.includes(GEMINI_SYNC_START)) {
+      atomicWriteUtf8(geminiMdPath, pausedRaw);
+    }
+    try { rmSync(pausedGemini, { force: true }); } catch {}
+  }
+}
+
+export function syncRulesFile(kitDir, enabled, { agentsMdPath = AGENTS_MD_PATH, geminiMdPath = GEMINI_MD_PATH } = {}) {
   if (!kitDir) return { state: 'no-kit' };
   const stateDir = join(kitDir, 'state');
+  syncGeminiMdPointer(stateDir, enabled, geminiMdPath);
   const pausedPath = join(stateDir, 'AGENTS.md.paused');
   const userBackupPath = join(stateDir, 'backup', 'rules-AGENTS.md');
   const overridePath = join(stateDir, 'armor-override.md');

@@ -136,7 +136,11 @@ async function installLayersAsync(cfg, { flags, layers, workspaces, prof, pendin
         }))
     if (r?.reason) {
       rows[rows.length - 1].blocked = r.reason
-      if (!['planned'].includes(r.reason)) worst = Math.max(worst, EXIT.ACTION)
+      if (name === 'update' && r.frozen && r.reason === 'missing-pristine') {
+        log.warn('update: 已处于冻结态但缺出厂快照，不阻断主流程安装与代理启动')
+      } else if (!['planned'].includes(r.reason)) {
+        worst = Math.max(worst, EXIT.ACTION)
+      }
     }
     if (flags.apply && ['ide', 'binary', 'update'].includes(name) && (r?.changed || r?.ok)) bundleChanged = true
   }
@@ -209,7 +213,11 @@ function installLayers(cfg, { flags, layers, workspaces, prof, pending, worst, r
       })
     if (r?.reason) {
       rows[rows.length - 1].blocked = r.reason
-      if (!['planned'].includes(r.reason)) worst = Math.max(worst, EXIT.ACTION)
+      if (name === 'update' && r.frozen && r.reason === 'missing-pristine') {
+        log.warn('update: 已处于冻结态但缺出厂快照，不阻断主流程安装与代理启动')
+      } else if (!['planned'].includes(r.reason)) {
+        worst = Math.max(worst, EXIT.ACTION)
+      }
     }
     // ide / binary / update 三层写的是 .app bundle 里的文件；macOS 上改完必须重签
     if (flags.apply && ['ide', 'binary', 'update'].includes(name) && (r?.changed || r?.ok)) bundleChanged = true

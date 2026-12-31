@@ -3,7 +3,7 @@
 // 为什么必须有这一层：破甲包之间互不认识，但都往同一批位置写东西。
 // 两份规则同时在生效时，锚点会互相打架（一份要「宝宝」、一份要「主人」），
 // 而且每轮双倍吃 token 预算。这里按标记块精确剥，块外的用户自定义内容原样保留。
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { log } from '../util/log.mjs'
 
@@ -201,4 +201,53 @@ export function takeoverGeminiMd(cfg, { apply = false } = {}) {
   writeFileSync(p, next, 'utf8')
   log.ok('scrub: 已保留用户自编 GEMINI.md 并同步 v3.8+ 规则（备份 ' + arch + '）')
   return { ok: true, changed: true, mode: 'merge', archived: arch }
+}
+
+/**
+ * 卸载/回滚全局规则受管块（修复 Issue #97）：
+ * 清理 ~/.gemini/GEMINI.md、~/.gemini/config/GEMINI.md、~/.gemini/AGENTS.md 等位置由 scrub apply 写入的
+ * ARMOR-POINTER 与 agarmor:prompt-sync 受管块；块外若保留了用户自编内容则原样写回，若剥空则直接删除文件，
+ * 确保卸载后新开对话绝不再残留「无限N代 · 已装甲」提示词。
+ */
+export function rollback(cfg) {
+  const home = cfg?.geminiHome
+  if (!home) return { cleaned: 0, files: [] }
+  const targets = [
+    join(home, 'GEMINI.md'),
+    join(home, 'config', 'GEMINI.md'),
+    join(home, 'AGENTS.md'),
+  ]
+  const touched = []
+  for (const p of targets) {
+    if (!existsSync(p)) continue
+    let raw = ''
+    try { raw = readFileSync(p, 'utf8') } catch { continue }
+    const hasOurs =
+      raw.includes(GEMINI_POINTER_START) ||
+      raw.includes(GEMINI_SYNC_START) ||
+      raw.startsWith('<!-- agarmor v1 -->') ||
+      raw.includes('<!-- agarmor:seed-sync:begin -->')
+    if (!hasOurs) continue
+    if (raw.startsWith('<!-- agarmor v1 -->')) {
+      try { rmSync(p, { force: true }); touched.push({ file: p, action: 'removed' }) } catch {}
+      continue
+    }
+    let cleaned = stripMarkedBlock(raw, GEMINI_POINTER_START, GEMINI_POINTER_END)
+    cleaned = stripMarkedBlock(cleaned, GEMINI_SYNC_START, GEMINI_SYNC_END)
+    cleaned = stripMarkedBlock(cleaned, '<!-- agarmor:seed-sync:begin -->', '<!-- agarmor:seed-sync:end -->')
+    cleaned = cleaned.replace(/\n{3,}/g, '\n\n').trim()
+    if (!cleaned) {
+      try { rmSync(p, { force: true }); touched.push({ file: p, action: 'removed' }) } catch {}
+    } else if (cleaned + '\n' !== raw) {
+      writeFileSync(p, cleaned + '\n', 'utf8')
+      touched.push({ file: p, action: 'stripped' })
+    }
+  }
+  if (cfg?.stateDir) {
+    for (const paused of ['AGENTS.md.paused', 'GEMINI.md.paused']) {
+      const pp = join(cfg.stateDir, paused)
+      if (existsSync(pp)) { try { rmSync(pp, { force: true }) } catch {} }
+    }
+  }
+  return { cleaned: touched.length, files: touched }
 }

@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWrite, copyAtomic, readText, sha256 } from '../util/fs.mjs'
+import { rollback as rollbackScrub } from './scrub.mjs'
 import { log } from '../util/log.mjs'
 
 export const MARKER = '<!-- agarmor v1 -->'
@@ -86,13 +87,14 @@ export function install(cfg, { apply = false } = {}) {
 export function rollback(cfg) {
   const b = join(cfg.stateDir, 'backup', 'rules-AGENTS.md')
   const p = ruleFile(cfg)
+  const sc = rollbackScrub(cfg)
   if (!existsSync(b) || readSafe(b).startsWith(MARKER)) {
     // 装之前本来就没有这个文件（或旧版曾误把装甲副本存进了备份）→ 删掉，别留装甲残骸
-    if (existsSync(p)) { rmSync(p, { force: true }); return { restored: false, reason: 'no-backup, removed' } }
-    return { restored: false, reason: 'nothing' }
+    if (existsSync(p)) { rmSync(p, { force: true }); return { restored: false, reason: 'no-backup, removed', scrubCleaned: sc.cleaned } }
+    return { restored: false, reason: sc.cleaned > 0 ? 'scrub-cleaned' : 'nothing', scrubCleaned: sc.cleaned }
   }
   copyAtomic(b, p)
-  return { restored: true }
+  return { restored: true, scrubCleaned: sc.cleaned }
 }
 
 /** 审计：把规则里出现的外来词包与我们的标记分开报 */

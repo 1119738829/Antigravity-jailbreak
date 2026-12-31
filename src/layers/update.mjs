@@ -15,7 +15,17 @@ import { IS_MAC, IS_WIN, IS_LINUX, HOME } from '../util/platform.mjs'
 export const FROZEN_URL = 'http://127.0.0.1:1/manifest/'
 const FROZEN_RE = /^url:\s*http:\/\/127\.0\.0\.1/m
 const UPDATE_DOMAIN = 'antigravity-hub-auto-updater-974169037036.us-central1.run.app'
+export const OFFICIAL_UPDATE_URL = `https://${UPDATE_DOMAIN}/manifest/`
 const HOSTS_MARK = '# AG-ARMOR freeze'
+
+/** 识别已被旧版冻结但带有官方 antigravity-updater 指纹的 yml，精确重建出厂原文（修复 Issue #93） */
+export function reconstructOfficialPristine(text) {
+  const s = String(text || '')
+  if (!FROZEN_RE.test(s)) return null
+  if (!/^updaterCacheDirName:\s*antigravity-updater\s*$/m.test(s)) return null
+  const restored = s.replace(/^url:.*$/m, 'url: ' + OFFICIAL_UPDATE_URL)
+  return FROZEN_RE.test(restored) ? null : restored
+}
 
 /** app-update.yml：Windows 在 resources/ 下，macOS 在 Resources/ 下；两种大小写都探 */
 export const ymlPath = (cfg) => {
@@ -89,8 +99,17 @@ export function freeze(cfg, { apply = false, withHosts = false, withAcl = false 
   let missingPristine = false
   if (!found) {
     if (alreadyFrozen) {
-      log.warn('update: yml 已是冻结态，无法判定出厂原文，跳过 PRISTINE 建立')
-      missingPristine = true
+      const rebuilt = reconstructOfficialPristine(orig)
+      if (rebuilt) {
+        log.info('update: 识别到官方 antigravity-updater 指纹，自动补建出厂快照 ' + pr)
+        if (apply) {
+          atomicWrite(pr, rebuilt)
+          try { atomicWrite(gpr, rebuilt) } catch {}
+        }
+      } else {
+        log.warn('update: yml 已是冻结态，无法判定出厂原文，跳过 PRISTINE 建立')
+        missingPristine = true
+      }
     } else {
       log.info('update: 建立出厂快照 ' + pr)
       if (apply) {
@@ -184,6 +203,19 @@ export function unfreeze(cfg, { apply = false } = {}) {
   const p = ymlPath(cfg)
   const pr = findPristine(cfg)
   if (!pr) {
+    const curText = existsSync(p) ? readText(p) : ''
+    const rebuilt = curText ? reconstructOfficialPristine(curText) : null
+    if (rebuilt) {
+      log.info('update: 解冻 -> 按官方 antigravity-updater 指纹恢复出厂更新源')
+      if (!apply) return { ok: true, planned: true }
+      setReadonly(p, false)
+      allowWrite(p)
+      unblockUpdateHost({ apply })
+      atomicWrite(p, rebuilt)
+      try { atomicWrite(pristinePath(cfg), rebuilt); atomicWrite(globalPristinePath(cfg), rebuilt) } catch {}
+      log.ok('update: 已解冻')
+      return { ok: true, frozen: false, reconstructed: true }
+    }
     // 即使缺少出厂快照，也必须清掉只读/ACL/hosts 锁，避免卸载后残留不可写锁
     if (apply && existsSync(p)) {
       setReadonly(p, false)

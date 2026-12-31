@@ -18,6 +18,7 @@ import * as cli from '../layers/cli.mjs'
 import * as plugin from '../layers/plugin.mjs'
 import * as envroute from '../layers/envroute.mjs'
 import * as memembed from '../layers/memembed.mjs'
+import * as scrub from '../layers/scrub.mjs'
 import * as update from '../layers/update.mjs'
 import { stopDivert } from './divert.mjs'
 import { signAppBundle } from '../util/platform.mjs'
@@ -93,8 +94,11 @@ export async function run(cfg, { flags }) {
   if (!u.ok && uFrozen) fail('update', u.reason)
 
   const r = runStep('rules', () => rules.rollback(cfg))
-  log[r.restored ? 'ok' : 'warn']('rules: ' + (r.restored ? '已还原' : r.reason))
-  if (!r.restored && rOurs && !['nothing', 'no-backup, removed'].includes(r.reason)) fail('rules', r.reason)
+  log[r.restored || r.reason === 'scrub-cleaned' ? 'ok' : 'warn']('rules: ' + (r.restored ? '已还原' : r.reason))
+  if (!r.restored && rOurs && !['nothing', 'no-backup, removed', 'scrub-cleaned'].includes(r.reason)) fail('rules', r.reason)
+
+  const sc = runStep('scrub', () => scrub.rollback(cfg))
+  if (sc?.cleaned > 0) log.ok(`scrub: 已清理 ${sc.cleaned} 处全局 GEMINI.md/AGENTS.md 受管块`)
 
   const ag = runStep('agent', () => agent.rollback(cfg))
   if (ag.restored || ag.reason === 'no-backup, removed') log.ok('agent: ' + (ag.restored ? '已还原' : '已清理'))

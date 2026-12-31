@@ -37,7 +37,7 @@ while true; do
   echo "  项目来源：O站 https://openorigin.link/"
   echo "========================================================"
   echo "  本地代理 : $ALIVE"
-  echo "  当前帧   : $FRAME（推荐 auto）"
+  echo "  当前帧   : ${FRAME}（推荐 auto）"
   echo "--------------------------------------------------------"
   echo "  [1] 一键安装 / 升级修复（全量 · 新手首选）"
   echo "  [2] 一键自检（status + verify + hud status）"

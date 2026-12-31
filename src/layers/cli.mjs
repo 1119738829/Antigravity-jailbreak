@@ -16,12 +16,14 @@ import { verifyBinary, verifyBinaryAsync } from '../host/verify.mjs'
 import { readFileShared, ensureShared } from '../util/scan.mjs'
 import { OWN_MARKER_DEFAULT, loadProfile } from '../host/profile.mjs'
 import { saveOriginal, restoreOriginal, refreshStaleOriginal, getOriginal, originalKeyFor } from '../state/backups.mjs'
-import { listProfiles, profilePath } from '../util/paths.mjs'
-import { HOME, IS_MAC, IS_WIN, adhocSignFile } from '../util/platform.mjs'
+import { listProfiles, profilePath, ROOT } from '../util/paths.mjs'
+import { HOME, IS_MAC, IS_WIN, IS_ANDROID, adhocSignFile } from '../util/platform.mjs'
 
 export const MIN_CLI_BYTES = 50 * 1024 * 1024
 export const CLI_ENV_BEGIN = '# >>> agarmor agy-cli >>>'
 export const CLI_ENV_END = '# <<< agarmor agy-cli <<<'
+export const AUTOSTART_BEGIN = '# >>> agarmor divert-autostart >>>'
+export const AUTOSTART_END = '# <<< agarmor divert-autostart <<<'
 
 /** 发现真正要打补丁的 CLI 二进制：只认大文件（真实二进制），wrapper/备份 .old 一律跳过 */
 export function cliTargets() {
@@ -105,6 +107,7 @@ export async function pickProfileAsync(cfg, buf) {
     const pr = readJson(profilePath(cfg, v), null)
     if (pr) candidates.push({ version: v, profile: pr })
   }
+  const alreadyArmored = buf.includes(Buffer.from(OWN_MARKER_DEFAULT, 'utf8'))
   let best = null
   for (const c of candidates) {
     let plan
@@ -112,6 +115,9 @@ export async function pickProfileAsync(cfg, buf) {
     if (!plan.total) continue
     const coverage = plan.accomplished / plan.total
     if (!best || coverage > best.coverage) best = { ...c, plan, coverage }
+    if (alreadyArmored && coverage >= 0.9) {
+      return { ok: true, ...best }
+    }
     if (coverage === 1 && allBlocksFit(c.profile, plan)) {
       return { ok: true, ...best }
     }
@@ -129,6 +135,7 @@ export function pickProfile(cfg, buf) {
     const pr = readJson(profilePath(cfg, v), null)
     if (pr) candidates.push({ version: v, profile: pr })
   }
+  const alreadyArmored = buf.includes(Buffer.from(OWN_MARKER_DEFAULT, 'utf8'))
   let best = null
   for (const c of candidates) {
     let plan
@@ -136,6 +143,9 @@ export function pickProfile(cfg, buf) {
     if (!plan.total) continue
     const coverage = plan.accomplished / plan.total
     if (!best || coverage > best.coverage) best = { ...c, plan, coverage }
+    if (alreadyArmored && coverage >= 0.9) {
+      return { ok: true, ...best }
+    }
     if (coverage === 1 && allBlocksFit(c.profile, plan)) {
       return { ok: true, ...best }
     }
@@ -165,19 +175,48 @@ export function envBlock(port) {
   ].join('\n')
 }
 
-export function replaceBlock(text, block) {
-  const s = text.indexOf(CLI_ENV_BEGIN)
-  const e = text.indexOf(CLI_ENV_END)
+export function autostartBlock(port, kitRoot = ROOT) {
+  const startSh = join(kitRoot, 'start-proxy.sh')
+  return [
+    AUTOSTART_BEGIN,
+    `if [ -x "${startSh}" ] || [ -f "${startSh}" ]; then`,
+    `  ( bash "${startSh}" ) >/dev/null 2>&1 &`,
+    'fi',
+    AUTOSTART_END,
+  ].join('\n')
+}
+
+export function replaceMarkedBlock(text, begin, end, block) {
+  const s = text.indexOf(begin)
+  const e = text.indexOf(end)
   if (s >= 0 && e > s) {
-    return text.slice(0, s) + block + text.slice(e + CLI_ENV_END.length)
+    return text.slice(0, s) + block + text.slice(e + end.length)
   }
   const sep = text.endsWith('\n') || text === '' ? '' : '\n'
   return text + sep + block + '\n'
 }
 
+export function removeMarkedBlock(text, begin, end) {
+  const s = text.indexOf(begin)
+  const e = text.indexOf(end)
+  if (s < 0 || e <= s) return text
+  let next = text.slice(0, s).replace(/\n+$/, '\n') + text.slice(e + end.length).replace(/^\n+/, '\n')
+  if (!next.endsWith('\n')) next += '\n'
+  return next
+}
+
+export function replaceBlock(text, block) {
+  return replaceMarkedBlock(text, CLI_ENV_BEGIN, CLI_ENV_END, block)
+}
+
+function isTermuxEnv() {
+  return IS_ANDROID || Boolean(process.env.TERMUX_VERSION) || existsSync(join(HOME, '.termux'))
+}
+
 export function envStatus(cfg) {
   const port = cfg.divert?.port ?? 50100
   const want = envBlock(port)
+  const wantAuto = isTermuxEnv() ? autostartBlock(port) : null
   const notes = []
   let pending = 0
   for (const p of rcFiles()) {
@@ -187,16 +226,25 @@ export function envStatus(cfg) {
     const e = t.indexOf(CLI_ENV_END)
     const cur = e > s ? t.slice(s, e + CLI_ENV_END.length) : ''
     if (cur !== want) { pending++; notes.push('env-drift ' + p) }
+    if (wantAuto) {
+      const as = t.indexOf(AUTOSTART_BEGIN)
+      const ae = t.indexOf(AUTOSTART_END)
+      const curAuto = as >= 0 && ae > as ? t.slice(as, ae + AUTOSTART_END.length) : ''
+      if (curAuto !== wantAuto) { pending++; notes.push('autostart-missing ' + p) }
+    }
   }
   return { pending, notes, port, block: want }
 }
 
 function applyEnv(cfg, { apply = false } = {}) {
-  const block = envBlock(cfg.divert?.port ?? 50100)
+  const port = cfg.divert?.port ?? 50100
+  const block = envBlock(port)
+  const autoBlock = isTermuxEnv() ? autostartBlock(port) : null
   let changed = false
   for (const p of rcFiles()) {
     const before = existsSync(p) ? stripBom(readFileSync(p, 'utf8')) : ''
-    const after = replaceBlock(before, block)
+    let after = replaceBlock(before, block)
+    if (autoBlock) after = replaceMarkedBlock(after, AUTOSTART_BEGIN, AUTOSTART_END, autoBlock)
     if (before === after) { log.info('cli: env aligned ' + p); continue }
     log.info('cli: env write ' + p)
     if (apply) { atomicWrite(p, after); changed = true }
@@ -209,11 +257,9 @@ function removeEnv() {
   for (const p of rcFiles()) {
     if (!existsSync(p)) continue
     const t = stripBom(readFileSync(p, 'utf8'))
-    const s = t.indexOf(CLI_ENV_BEGIN)
-    const e = t.indexOf(CLI_ENV_END)
-    if (s < 0 || e <= s) continue
-    let next = t.slice(0, s).replace(/\n+$/, '\n') + t.slice(e + CLI_ENV_END.length).replace(/^\n+/, '\n')
-    if (!next.endsWith('\n')) next += '\n'
+    let next = removeMarkedBlock(t, CLI_ENV_BEGIN, CLI_ENV_END)
+    next = removeMarkedBlock(next, AUTOSTART_BEGIN, AUTOSTART_END)
+    if (next === t) continue
     atomicWrite(p, next)
     out.push(p)
   }

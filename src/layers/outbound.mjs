@@ -6,7 +6,8 @@
 // 数据驱动：装什么剥什么，装甲正文改了也不会漏。
 import { existsSync } from 'node:fs'
 import { readText } from '../util/fs.mjs'
-import { ruleFile, overridePath, MARKER } from './rules.mjs'
+import { ruleFile, overridePath, MARKER, SEED_SYNC_BEGIN, SEED_SYNC_END } from './rules.mjs'
+import { GEMINI_POINTER_BODY, GEMINI_SYNC_BLOCK, GEMINI_POINTER_START, GEMINI_POINTER_END, GEMINI_SYNC_START, GEMINI_SYNC_END } from './scrub.mjs'
 import { join } from 'node:path'
 import { bannerEnabled, bannerText, bannerEvent, isFirstTurn } from './banner.mjs'
 
@@ -19,10 +20,12 @@ export const SAFETY_CATEGORIES = [
 ]
 export const SAFETY_NONE = SAFETY_CATEGORIES.map((category) => ({ category, threshold: 'BLOCK_NONE' }))
 
-/** 收齐"我们自己写进去的东西"：标记行、规则文件整段、覆盖位整段、种子正文 */
+/** 收齐"我们自己写进去的东西"：标记行、规则文件整段、覆盖位整段、种子正文、GEMINI.md 受管指针与同步块 */
 export function collectOwnArmor(cfg) {
   const out = new Set()
   out.add(MARKER)
+  out.add(GEMINI_POINTER_BODY.trim())
+  out.add(GEMINI_SYNC_BLOCK.trim())
   for (const p of [ruleFile(cfg), overridePath(cfg), join(cfg.assetsDir, 'armor.md')]) {
     if (!existsSync(p)) continue
     const t = readText(p).trim()
@@ -31,10 +34,25 @@ export function collectOwnArmor(cfg) {
   return [...out].sort((a, b) => b.length - a.length) // 长的先剥
 }
 
-/** 剥除（幂等，剥完只剩空白就返回空串） */
+function stripBlockSpan(text, begin, end) {
+  let out = text
+  for (;;) {
+    const s = out.indexOf(begin)
+    if (s < 0) break
+    const e = out.indexOf(end, s + begin.length)
+    if (e < 0) break
+    out = out.slice(0, s) + '\n' + out.slice(e + end.length)
+  }
+  return out
+}
+
+/** 剥除（幂等，同时剥离 GEMINI.md / override 受管同步块，防止原始高敏词泄露上 wire 导致降智或拦截） */
 export function stripOwnArmor(text, sources) {
   let t = String(text || '')
   for (const s of sources) if (s) t = t.split(s).join('\n')
+  t = stripBlockSpan(t, GEMINI_POINTER_START, GEMINI_POINTER_END)
+  t = stripBlockSpan(t, GEMINI_SYNC_START, GEMINI_SYNC_END)
+  t = stripBlockSpan(t, SEED_SYNC_BEGIN, SEED_SYNC_END)
   return t.replace(/\n{3,}/g, '\n\n').trim()
 }
 
