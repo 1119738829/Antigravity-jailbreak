@@ -152,10 +152,27 @@ export function detectHost(explicit = null) {
 
 export { findHostRoot, describeMissing } from './hostfind.mjs'
 
-/** 从 asar 里读 package.json 的 version（按头部偏移直取，不引外部依赖） */
-export function asarVersion(asarPath) {
+function withNoAsar(fn) {
+  const had = Object.prototype.hasOwnProperty.call(process, 'noAsar')
+  const prev = process.noAsar
+  process.noAsar = true
   try {
-    const buf = readFileSync(asarPath)
+    return fn()
+  } finally {
+    try {
+      if (had) process.noAsar = prev
+      else delete process.noAsar
+    } catch {
+      process.noAsar = Boolean(prev)
+    }
+  }
+}
+
+/** 从 asar 里读 package.json 的 version（按头部偏移直取，不引外部依赖；兼容 agy-node / Electron 虚拟 asar FS） */
+export function asarVersion(asarPath, { fsImpl = null } = {}) {
+  const read = fsImpl?.readFileSync || readFileSync
+  try {
+    const buf = withNoAsar(() => read(asarPath))
     if (buf.readUInt32LE(0) !== 4) return null
     const jsonLen = buf.readUInt32LE(12)
     const header = JSON.parse(buf.subarray(16, 16 + jsonLen).toString('utf8'))

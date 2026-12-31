@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ROOT } from '../src/util/paths.mjs'
+import { asarVersion, ROOT } from '../src/util/paths.mjs'
 import { IS_ANDROID, IS_LINUX, IS_LINUX_LIKE } from '../src/util/platform.mjs'
 import * as baseline from '../src/layers/baseline.mjs'
 import * as rules from '../src/layers/rules.mjs'
@@ -12,7 +12,9 @@ import * as update from '../src/layers/update.mjs'
 import * as cliLayer from '../src/layers/cli.mjs'
 import { collectOwnArmor, stripOwnArmor } from '../src/layers/outbound.mjs'
 import { classifyModelFamily, isStrictModel, resolveAutoFrame } from '../src/layers/frames.mjs'
-import { syncRulesFile } from '../assets/plugin/sidecars/agarmor_panel/kit_bridge.mjs'
+import { openAsar } from '../src/host/asar/read.mjs'
+import { inspectAsarState, syncRulesFile } from '../assets/plugin/sidecars/agarmor_panel/kit_bridge.mjs'
+import { sampleAsar } from './_helpers.mjs'
 
 test('v4.0.6 (Issue #97): baseline.rollback succeeds without backup by resetting WANT keys while preserving user settings; scrub.rollback removes GEMINI.md residue', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agarmor-v406-97-'))
@@ -173,6 +175,54 @@ test('v4.0.6 (Issue #93 & PR #96): already-frozen official antigravity-updater y
   } finally {
     if (prevBak === undefined) delete process.env.AGARMOR_BACKUP_DIR
     else process.env.AGARMOR_BACKUP_DIR = prevBak
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('v4.0.6: inspectAsarState and openAsar bypass Electron virtual asar fs via process.noAsar and restore property state', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agarmor-noasar-'))
+  const hadInitial = Object.prototype.hasOwnProperty.call(process, 'noAsar')
+  const prevInitial = process.noAsar
+  try {
+    const resDir = join(dir, 'resources')
+    mkdirSync(resDir, { recursive: true })
+    const asarFile = join(resDir, 'app.asar')
+    writeFileSync(asarFile, sampleAsar())
+
+    const guardVirtualAsar = (p) => {
+      if (String(p).endsWith('.asar') && process.noAsar !== true) {
+        const err = new Error(`ENOENT,  not found in ${p}`)
+        err.code = 'ENOENT'
+        throw err
+      }
+    }
+    const electronLikeFs = {
+      existsSync: (p) => existsSync(p),
+      statSync: (p) => { guardVirtualAsar(p); return statSync(p) },
+      readFileSync: (p) => { guardVirtualAsar(p); return readFileSync(p) },
+    }
+
+    const st = inspectAsarState({ hostRootOverride: dir }, { fsImpl: electronLikeFs })
+    assert.equal(st.found, true)
+    assert.equal(st.badged, false)
+    assert.equal(st.asarLocal, false)
+    assert.equal(Object.prototype.hasOwnProperty.call(process, 'noAsar'), hadInitial)
+    assert.equal(process.noAsar, prevInitial)
+
+    const asar = openAsar(asarFile, { fsImpl: electronLikeFs })
+    assert.equal(asar.packed.length, 3)
+    assert.equal(asar.unpacked.length, 1)
+    assert.equal(Object.prototype.hasOwnProperty.call(process, 'noAsar'), hadInitial)
+    assert.equal(process.noAsar, prevInitial)
+
+    const ver = asarVersion(asarFile, { fsImpl: electronLikeFs })
+    assert.equal(typeof ver, 'string')
+    assert.ok(ver.length > 0)
+    assert.equal(Object.prototype.hasOwnProperty.call(process, 'noAsar'), hadInitial)
+    assert.equal(process.noAsar, prevInitial)
+  } finally {
+    if (hadInitial) process.noAsar = prevInitial
+    else delete process.noAsar
     rmSync(dir, { recursive: true, force: true })
   }
 })

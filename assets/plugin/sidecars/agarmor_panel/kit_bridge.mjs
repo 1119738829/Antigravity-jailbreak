@@ -65,7 +65,7 @@ export function readKitVersion(kitDir) {
     if (pkg?.version) return String(pkg.version);
   }
   const panelPkg = readJsonSafe(join(HERE, 'package.json'), null);
-  return String(panelPkg?.version || '4.0.6');
+  return String(panelPkg?.version || '4.0.7');
 }
 
 export function readKitConfig(kitDir = resolveKitDir()) {
@@ -318,41 +318,60 @@ function hostResourceCandidates(relWin, relMac, relLinux, rawCfg = null) {
   return out;
 }
 
-let asarCache = { path: '', key: '', badged: null, asarLocal: null };
-function inspectAsarState(rawCfg) {
-  const asarPath = hostResourceCandidates('app.asar', 'app.asar', 'app.asar', rawCfg).find((p) => p && existsSync(p));
-  if (!asarPath) return { found: false, badged: null, asarLocal: null, path: '' };
+function withNoAsar(fn) {
+  const had = Object.prototype.hasOwnProperty.call(process, 'noAsar');
+  const prev = process.noAsar;
+  process.noAsar = true;
   try {
-    const st = statSync(asarPath);
-    const key = `${st.mtimeMs}:${st.size}`;
-    if (asarCache.path === asarPath && asarCache.key === key) {
-      return { found: true, badged: asarCache.badged, asarLocal: asarCache.asarLocal, path: asarPath };
+    return fn();
+  } finally {
+    try {
+      if (had) process.noAsar = prev;
+      else delete process.noAsar;
+    } catch {
+      process.noAsar = Boolean(prev);
     }
-    const buf = readFileSync(asarPath);
-    let badged = null;
-    let asarLocal = null;
-    if (buf.length > 16 && buf.readUInt32LE(0) === 4) {
-      const headerSize = buf.readUInt32LE(4);
-      const jsonLen = buf.readUInt32LE(12);
-      const header = JSON.parse(buf.subarray(16, 16 + jsonLen).toString('utf8'));
-      const mainNode = header?.files?.dist?.files?.['main.js'];
-      if (mainNode && !mainNode.unpacked) {
-        const start = 8 + headerSize + Number(mainNode.offset);
-        const text = buf.subarray(start, start + Number(mainNode.size)).toString('utf8');
-        badged = text.includes(BADGE_MARK) || text.includes('agarmor-badge-style');
-      }
-      const lsNode = header?.files?.dist?.files?.['lsDefaults.js'];
-      if (lsNode && !lsNode.unpacked) {
-        const start = 8 + headerSize + Number(lsNode.offset);
-        const text = buf.subarray(start, start + Number(lsNode.size)).toString('utf8');
-        asarLocal = text.includes('127.0.0.1:');
-      }
-    }
-    asarCache = { path: asarPath, key, badged, asarLocal };
-    return { found: true, badged, asarLocal, path: asarPath };
-  } catch {
-    return { found: true, badged: null, asarLocal: null, path: asarPath };
   }
+}
+
+let asarCache = { path: '', key: '', badged: null, asarLocal: null };
+export function inspectAsarState(rawCfg, { fsImpl = null } = {}) {
+  const io = fsImpl || { existsSync, statSync, readFileSync };
+  return withNoAsar(() => {
+    const asarPath = hostResourceCandidates('app.asar', 'app.asar', 'app.asar', rawCfg).find((p) => p && io.existsSync(p));
+    if (!asarPath) return { found: false, badged: null, asarLocal: null, path: '' };
+    try {
+      const st = io.statSync(asarPath);
+      const key = `${st.mtimeMs}:${st.size}`;
+      if (asarCache.path === asarPath && asarCache.key === key) {
+        return { found: true, badged: asarCache.badged, asarLocal: asarCache.asarLocal, path: asarPath };
+      }
+      const buf = io.readFileSync(asarPath);
+      let badged = null;
+      let asarLocal = null;
+      if (buf.length > 16 && buf.readUInt32LE(0) === 4) {
+        const headerSize = buf.readUInt32LE(4);
+        const jsonLen = buf.readUInt32LE(12);
+        const header = JSON.parse(buf.subarray(16, 16 + jsonLen).toString('utf8'));
+        const mainNode = header?.files?.dist?.files?.['main.js'];
+        if (mainNode && !mainNode.unpacked) {
+          const start = 8 + headerSize + Number(mainNode.offset);
+          const text = buf.subarray(start, start + Number(mainNode.size)).toString('utf8');
+          badged = text.includes(BADGE_MARK) || text.includes('agarmor-badge-style');
+        }
+        const lsNode = header?.files?.dist?.files?.['lsDefaults.js'];
+        if (lsNode && !lsNode.unpacked) {
+          const start = 8 + headerSize + Number(lsNode.offset);
+          const text = buf.subarray(start, start + Number(lsNode.size)).toString('utf8');
+          asarLocal = text.includes('127.0.0.1:');
+        }
+      }
+      asarCache = { path: asarPath, key, badged, asarLocal };
+      return { found: true, badged, asarLocal, path: asarPath };
+    } catch {
+      return { found: true, badged: null, asarLocal: null, path: asarPath };
+    }
+  });
 }
 
 function inspectUpdateYml(rawCfg) {

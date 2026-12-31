@@ -1,6 +1,6 @@
 {
     "name":  "agarmor",
-    "version":  "4.0.6",
+    "version":  "4.0.7",
     "private":  true,
     "type":  "module",
     "description":  "Antigravity armor engine v4.0 · zero-disk-patch CLOUD_CODE_URL + dynamic embed.FS memory redirection + native sidebar plugin + in-flight L5 + Antigravity 2.43.1+",

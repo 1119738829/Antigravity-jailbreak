@@ -130,7 +130,7 @@ export function createPanelHtml() {
         <div style="min-width:0">
           <div class="hero-title-row">
             <span class="hero-title">无限N代</span>
-            <span class="ver-tag" id="ver-tag">v4.0.6</span>
+            <span class="ver-tag" id="ver-tag">v4.0.7</span>
           </div>
           <div class="status-line"><span class="status-orb" aria-hidden="true"></span><span class="hero-sub" id="hero-sub" role="status">正在读取状态…</span></div>
         </div>
@@ -328,7 +328,7 @@ export function createPanelHtml() {
       const on = c.enabled !== false;
 
       $('hero-card').dataset.enabled = String(on);
-      const ver = 'v' + String(data.version || '4.0.6').replace(/^v/, '');
+      const ver = 'v' + String(data.version || '4.0.7').replace(/^v/, '');
       $('ver-tag').textContent = ig.zeroPatchActive ? (ver + ' 零改盘') : ver;
       $('mode-label').textContent = c.mode + ' / ' + c.frame;
 

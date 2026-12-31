@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+if (process.versions?.electron) {
+  try { process.noAsar = true } catch {}
+}
 import { join } from 'node:path'
 import { loadConfig, ROOT } from '../src/util/paths.mjs'
 import { readJson } from '../src/util/fs.mjs'
