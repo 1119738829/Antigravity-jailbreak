@@ -13,7 +13,7 @@
 
 **A verifiable, reversible, multi-layer local runtime & proxy customization system for Antigravity IDE and `agy` CLI.**
 
-**Current Release: v4.0.7 · Supports Antigravity 2.43.1+ (Zero-Disk-Patch `CLOUD_CODE_URL` + Dynamic `embed.FS` Memory Redirection + Multi-Core Parallel Engine + Native Sidebar Console) · Windows / macOS / Linux / Android Termux / `agy` CLI**
+**Current Release: v4.0.8 · Supports Antigravity 2.43.1+ (Zero-Disk-Patch `CLOUD_CODE_URL` + Dynamic `embed.FS` Memory Redirection + Multi-Core Parallel Engine + Native Sidebar Console) · Windows / macOS / Linux / Android Termux / `agy` CLI**
 
 <p>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue" alt="platform">
@@ -63,7 +63,7 @@ flowchart LR
 
 ---
 
-## Key Capabilities (v4.0.7)
+## Key Capabilities (v4.0.8)
 
 | Capability | Description |
 |---|---|

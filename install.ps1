@@ -95,21 +95,27 @@ if (-not $CliOnly) {
       $go = Read-Host '    仍要继续全量改盘？[y/N]'
       if ($go -notmatch '^[Yy]') { Fail '已按你的选择中止。' '可运行：powershell -File install.ps1 -ZeroPatch' }
     }
+  }
 
-    # 3) 关闭 Antigravity（连子进程树一起，并等到真的退出）
-    $stopScript = Join-Path $Kit 'scripts\stop-host.ps1'
-    if (Test-Path $stopScript) { . $stopScript } else { function Stop-AntigravityAndWait { param($TimeoutSeconds) Get-Process -Name 'Antigravity','language_server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 6; return 1 } }
-    $running = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue)
-    if ($running.Count -gt 0) {
-      Write-Host ''
-      Write-Host ('[*] 关闭 Antigravity（' + $running.Count + ' 个进程，连子进程树）并等待句柄释放…') -ForegroundColor Cyan
-      $n = Stop-AntigravityAndWait -TimeoutSeconds 25
-      $left = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue).Count
-      if ($left -gt 0) {
-        Write-Host ('[!] 还有 ' + $left + ' 个进程没退（可能被安全软件拦住）。继续安装，binary 层若撞 locked 会自动重试/回滚。') -ForegroundColor Yellow
+  # 3) 关闭 Antigravity（连子进程树一起，并等到真的退出）
+  # 零改盘模式同样需要重启 Antigravity，否则正在运行的旧进程与 language_server 吃不到新写入的 CLOUD_CODE_URL 环境变量
+  $stopScript = Join-Path $Kit 'scripts\stop-host.ps1'
+  if (Test-Path $stopScript) { . $stopScript } else { function Stop-AntigravityAndWait { param($TimeoutSeconds) Get-Process -Name 'Antigravity','language_server' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 6; return 1 } }
+  $running = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue)
+  if ($running.Count -gt 0) {
+    Write-Host ''
+    $stopReason = if ($ZeroPatch) { '以让新配置的 CLOUD_CODE_URL 环境变量生效' } else { '并等待句柄释放' }
+    Write-Host ('[*] 关闭 Antigravity（' + $running.Count + ' 个进程，连子进程树，' + $stopReason + '）…') -ForegroundColor Cyan
+    $n = Stop-AntigravityAndWait -TimeoutSeconds 25
+    $left = @(Get-Process -Name 'Antigravity', 'language_server' -ErrorAction SilentlyContinue).Count
+    if ($left -gt 0) {
+      if ($ZeroPatch) {
+        Write-Host ('[!] 还有 ' + $left + ' 个进程没退，安装后请手动彻底退出托盘并重开 Antigravity 以使 CLOUD_CODE_URL 生效。') -ForegroundColor Yellow
       } else {
-        Write-Host ('[*] 已全部退出（' + $n + ' 个）') -ForegroundColor Cyan
+        Write-Host ('[!] 还有 ' + $left + ' 个进程没退（可能被安全软件拦住）。继续安装，binary 层若撞 locked 会自动重试/回滚。') -ForegroundColor Yellow
       }
+    } else {
+      Write-Host ('[*] 已全部退出（' + $n + ' 个）') -ForegroundColor Cyan
     }
   }
 }
@@ -208,14 +214,18 @@ if ($CliOnly) {
   [Environment]::Exit(0)
 }
 if ($ZeroPatch) {
-  Write-Host '[*] 校验零改盘配置与内存重锚状态' -ForegroundColor Cyan
+  Write-Host '[*] 校验零改盘配置并重启 Antigravity（吃进 CLOUD_CODE_URL）' -ForegroundColor Cyan
   & node $Cli verify --zero-patch
   $vcode = $LASTEXITCODE
+  & node $Cli app start --cdp=9222 | Out-Null
+  Start-Sleep -Seconds 4
   & node $Cli memembed status
   if ($vcode -eq 0) {
     Write-Host ''
     Write-Host '[√] 零改盘双引擎安装完成！（零改 exe/asar，保留官方签名与汉化）' -ForegroundColor Green
-    Write-Host '    请完全重启 Antigravity 使 CLOUD_CODE_URL 环境变量生效，侧边栏可打开「无限N代」插件面板。' -ForegroundColor Green
+    Write-Host '    已自动重启 Antigravity 使 CLOUD_CODE_URL 环境变量生效。' -ForegroundColor Green
+    Write-Host '    说明：零改盘模式不修改 app.asar，因此右下角不会有绿色角标（正常现象），请打开侧边栏「无限N代」控制面板查看状态。' -ForegroundColor DarkGreen
+    Write-Host '    注意：如果你用自建双开 .bat 从早已打开的旧 CMD 窗口启动，请关闭旧窗口重开，否则旧窗口会缓存旧环境变量。' -ForegroundColor DarkGray
     Write-Host ''
     Pause-IfInteractive
     [Environment]::Exit(0)

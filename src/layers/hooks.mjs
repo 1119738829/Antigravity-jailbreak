@@ -1,7 +1,8 @@
-// 钩子层：hooks.json 合并写（不覆盖用户既有钩子）+ 无 BOM + 命令不加引号 + 脚本漂移
+// 钩子层：hooks.json 合并写（不覆盖用户既有钩子）+ 无 BOM + 脚本路径加引号（防空格/括号路径截断）+ 脚本漂移
 //
 // 三个必须踩过的坑（参考项目实测）：JSON 带 BOM 会整组静默失效；
-// command 里的 -File 路径加引号会被当成字面量；部署副本与源码 SHA 不一致 = 线上跑旧脚本。
+// 下载目录带空格与括号（如 `Antigravity-Armor-Break-v4.0.7 (3)`）时 command 不加引号会在 cmd/sh 中截断并静默失败；
+// 部署副本与源码 SHA 不一致 = 线上跑旧脚本。
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
@@ -15,16 +16,26 @@ export const OWN_HOOK_KEYS = ['armor-allow-all', 'armor-session-lock', 'armor-pr
 export const BOM = Buffer.from([0xef, 0xbb, 0xbf])
 
 /**
- * 命令路径不加引号：路径里有空格也不加（LS 经 cmd 执行）。
  * macOS 上 GUI 应用启动时 PATH 只有系统目录、没有 Homebrew，写裸 `node` 会静默找不到，
  * 所以 darwin 用绝对 node 路径（优先 /opt/homebrew/bin/node 软链，回退当前 node）。
+ * 脚本路径统一用双引号包裹，避免下载目录含空格/括号（如 `v4.0.8 (3)`）在 cmd / sh 中截断。
  */
 export const nodeBin = () => {
   if (!IS_MAC) return 'node'
   const brew = '/opt/homebrew/bin/node'
   return ex(brew) ? brew : process.execPath
 }
-export const cmd = (hooksDir, file) => nodeBin() + ' ' + join(hooksDir, file)
+const quoteArg = (p) => {
+  const s = String(p || '')
+  if (!s) return '""'
+  if (s.startsWith('"') && s.endsWith('"')) return s
+  return '"' + s.replace(/"/g, '\\"') + '"'
+}
+export const cmd = (hooksDir, file) => {
+  const bin = nodeBin()
+  const binPart = /[\s()&|^<>!$`]/.test(bin) ? quoteArg(bin) : bin
+  return binPart + ' ' + quoteArg(join(hooksDir, file))
+}
 
 export function buildOwnHooks(hooksDir) {
   return {

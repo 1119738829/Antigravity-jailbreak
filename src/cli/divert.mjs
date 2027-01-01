@@ -245,17 +245,32 @@ export async function run(cfg, { flags, opts, rest }) {
             if (portPid && portPid !== process.pid) { try { process.kill(portPid) } catch {} }
             for (const p of stragglers()) if (p !== pid) { try { process.kill(p) } catch {} }
           } else {
-            // 替换旧副本时按端口定位实际占坑进程，只清掉真正监听在该端口的 agarmor divert 进程
+            // 替换旧副本时按端口定位实际占坑进程，清掉所有监听在该端口的旧副本代理并轮询等待端口释放
             const net = execFileSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'utf8', timeout: 15000, windowsHide: true })
-            const holder = net.split(/\r?\n/).map((l) => l.trim().split(/\s+/))
-              .find((c) => c.length >= 5 && /^TCP$/i.test(c[0]) && /^LISTENING$/i.test(c[3]) && c[1].endsWith(':' + port))
-            const holderPid = holder ? Number(holder[4]) : 0
-            if (holderPid && holderPid !== process.pid) { try { process.kill(holderPid) } catch {} }
+            const holders = [...new Set(
+              net.split(/\r?\n/).map((l) => l.trim().split(/\s+/))
+                .filter((c) => c.length >= 5 && /^TCP$/i.test(c[0]) && /^LISTENING$/i.test(c[3]) && c[1].endsWith(':' + port))
+                .map((c) => Number(c[4]))
+                .filter((p) => p && p !== process.pid),
+            )]
+            for (const holderPid of holders) {
+              try { process.kill(holderPid) } catch {}
+            }
             for (const p of stragglers()) if (p !== pid) { try { process.kill(p) } catch {} }
+            const waitUntil = Date.now() + 3000
+            while (Date.now() < waitUntil && (holders.some(alive) || listening(port).listening)) {
+              await new Promise((r) => setTimeout(r, 150))
+            }
+            for (const holderPid of holders) {
+              if (alive(holderPid)) { try { process.kill(holderPid, 'SIGKILL') } catch {} }
+            }
           }
         } catch {}
         await stopDivert(cfg)
-        await new Promise((r) => setTimeout(r, 900))
+        const relUntil = Date.now() + 2000
+        while (Date.now() < relUntil && listening(port).listening) {
+          await new Promise((r) => setTimeout(r, 100))
+        }
       }
       if (!http.ok) {
         log.warn('端口 ' + port + ' 被占用，但不是我们的代理（探活失败）')

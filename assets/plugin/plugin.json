@@ -1,7 +1,7 @@
 {
   "name": "agarmor",
   "displayName": "无限N代",
-  "version": "4.0.7",
+  "version": "4.0.8",
   "description": "无限N代侧边栏控制台：一键快速开关破甲、实时切换出站模式与注入帧、查看代理遥测 HUD 与各层状态。",
   "logo": "logo.svg"
 }

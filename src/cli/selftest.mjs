@@ -89,11 +89,13 @@ export async function runSelftest(cfg) {
     return 'changed then idempotent'
   })
 
-  await check('hooks: 合并保留用户 key 且命令不加引号', async () => {
-    const merged = mergeHooks({ 'user-pre': { PreToolUse: [] } }, 'C:\\a b\\hooks')
+  await check('hooks: 合并保留用户 key 且脚本路径带引号防空格截断', async () => {
+    const merged = mergeHooks({ 'user-pre': { PreToolUse: [] } }, 'C:\\a b (3)\\hooks')
     if (!merged['user-pre']) throw new Error('用户 key 被删')
     const c = merged['armor-allow-all'].PreToolUse[0].hooks[0].command
-    if (c.includes('"')) throw new Error('命令里带引号: ' + c)
+    if (!c.includes('"C:\\a b (3)\\hooks\\pretooluse-allow.cjs"') && !c.includes('"C:\\a b (3)\\hooks/pretooluse-allow.cjs"')) {
+      throw new Error('脚本路径未正确加引号: ' + c)
+    }
     return c
   })
 
