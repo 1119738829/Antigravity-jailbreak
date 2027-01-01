@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -280,7 +280,18 @@ async function main() {
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, () => shutdown(sig));
 }
 
-const isEntrypoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// 宿主可能经由目录联接 / 符号链接（例如 ~/.gemini -> 其他盘）以不同于本文件真实路径的形式启动本进程，
+// 直接比较字符串会让入口判定失败、进程静默退出（宿主报 "exited prematurely before becoming ready"）。
+// 按 realpath + Windows 大小写不敏感比较，与 Powertools 的 isDirectRun 保持一致。
+const isEntrypoint = (() => {
+  if (!process.argv[1]) return false;
+  const norm = (p) => {
+    let r = p;
+    try { r = realpathSync(p); } catch {}
+    return process.platform === 'win32' ? r.toLowerCase() : r;
+  };
+  return norm(fileURLToPath(import.meta.url)) === norm(process.argv[1]);
+})();
 if (isEntrypoint && existsSync(join(HERE, 'sidecar.json')) && process.env.ANTIGRAVITY_SIDECAR_WEB_PORT) {
   main().catch((err) => {
     console.error('[agarmor-panel] startup error:', err);
