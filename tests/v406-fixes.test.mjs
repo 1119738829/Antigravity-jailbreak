@@ -226,3 +226,23 @@ test('v4.0.6: inspectAsarState and openAsar bypass Electron virtual asar fs via 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('v4.0.9 (PR #101): sidecar isEntrypointPath resolves junction/symlink paths and Windows drive case', async () => {
+  const { isEntrypointPath } = await import('../assets/plugin/sidecars/agarmor_panel/server.mjs')
+  const { pathToFileURL } = await import('node:url')
+  const realTarget = 'D:\\AI_Data\\.gemini\\config\\plugins\\agarmor\\sidecars\\agarmor_panel\\server.mjs'
+  const junctionArgv = 'c:\\Users\\demo\\.gemini\\config\\plugins\\agarmor\\sidecars\\agarmor_panel\\server.mjs'
+  const fakeRealpath = (p) => (p.toLowerCase().includes('c:\\users\\demo\\.gemini') ? realTarget : p)
+  assert.equal(
+    isEntrypointPath(pathToFileURL(realTarget).href, junctionArgv, { realpath: fakeRealpath, platform: 'win32' }),
+    true,
+  )
+  assert.equal(
+    isEntrypointPath(pathToFileURL(realTarget).href, realTarget.toLowerCase(), {
+      realpath: () => { throw new Error('ENOENT') },
+      platform: 'win32',
+    }),
+    true,
+  )
+  assert.equal(isEntrypointPath(pathToFileURL(realTarget).href, '', { realpath: fakeRealpath, platform: 'win32' }), false)
+})
